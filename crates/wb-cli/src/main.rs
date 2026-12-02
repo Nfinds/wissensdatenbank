@@ -120,6 +120,8 @@ enum Cmd {
         /// Neuer Name (gleicher Ordner), `Ordner/` (gleicher Name) oder Pfad ab Vault-Wurzel
         to: String,
     },
+    /// Notiz schnell als veraltet oder überholt markieren (Mark-Only ohne Rewrite)
+    Flag(FlagArgs),
     /// Terminal-Ansichten für Menschen
     Ui {
         /// Nur ASCII-Zeichen (auch in Notizinhalten), für Konsolen ohne Unicode-Schrift
@@ -152,6 +154,9 @@ pub(crate) struct SearchArgs {
     /// Nur Notizen mit diesem status: active | paused | done | superseded
     #[arg(short = 's', long)]
     status: Option<String>,
+    /// Auch überholte Notizen (`status: superseded`) einschließen
+    #[arg(long)]
+    all: bool,
     /// Nur Abschnittsart: state | open | decisions | lessons | evidence | sources | paths | topics
     #[arg(short, long)]
     kind: Option<String>,
@@ -251,15 +256,42 @@ pub(crate) struct LogArgs {
     /// Uhrzeit mitschreiben (HH:MM, ohne Wert: jetzt)
     #[arg(long, value_name = "HH:MM", num_args = 0..=1, default_missing_value = "now")]
     pub(crate) time: Option<String>,
+    /// Keinen automatischen selektiven Git-Commit im Vault ausführen
+    #[arg(long)]
+    pub(crate) no_git: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct FlagArgs {
+    /// Betroffene Notiz: voller Pfad oder voller Name
+    pub(crate) note: String,
+    /// Als möglicherweise veraltet markieren (`flagged_stale`)
+    #[arg(long)]
+    pub(crate) stale: bool,
+    /// Als überholt markieren (`status: superseded`)
+    #[arg(long)]
+    pub(crate) superseded: bool,
+    /// Stale-Markierung entfernen
+    #[arg(long)]
+    pub(crate) clear: bool,
+    /// Kurzer Grund für die Markierung
+    #[arg(short, long)]
+    pub(crate) reason: Option<String>,
+    /// Datum (Standard: heute)
+    #[arg(long, value_name = "JJJJ-MM-TT")]
+    pub(crate) date: Option<String>,
 }
 
 #[derive(Args)]
 pub(crate) struct CheckArgs {
     /// Nur Notizen unter diesem Pfadpräfix
     prefix: Option<String>,
-    /// Bezugsdatum für „veraltet“ (JJJJ-MM-TT); ohne Angabe keine Altersregel
+    /// Bezugsdatum für „veraltet“ (JJJJ-MM-TT); Standard: heutiges Datum
     #[arg(long)]
     today: Option<String>,
+    /// Altersregel (`stale`) überspringen
+    #[arg(long)]
+    no_age: bool,
     /// Höchstzahl Befunde in der Ausgabe
     #[arg(long, default_value_t = CHECK_LIMIT)]
     limit: usize,
@@ -510,7 +542,7 @@ fn run(cli: &Cli, ctx: &fmt::Ctx, out: &mut Vec<u8>) -> Result<i32, Error> {
     // Hängt ein unterbrochenes `wb mv`, laufen Lesebefehle weiter und sagen es (§19.1);
     // Schreibbefehle verweigern mit einem Fehler, der Datei und heilenden Befehl nennt.
     if let Some(p) = v.pending_problem()
-        && !matches!(cli.cmd, Cmd::New(_) | Cmd::Log(_) | Cmd::Mv { .. })
+        && !matches!(cli.cmd, Cmd::New(_) | Cmd::Log(_) | Cmd::Mv { .. } | Cmd::Flag(_))
     {
         eprintln!("note: {p}");
     }
@@ -530,7 +562,7 @@ fn run(cli: &Cli, ctx: &fmt::Ctx, out: &mut Vec<u8>) -> Result<i32, Error> {
         }
         return Ok(exit::OK);
     }
-    let writes = matches!(cli.cmd, Cmd::New(_) | Cmd::Log(_) | Cmd::Mv { .. });
+    let writes = matches!(cli.cmd, Cmd::New(_) | Cmd::Log(_) | Cmd::Mv { .. } | Cmd::Flag(_));
     if !g.no_sync && !writes {
         let t = Instant::now();
         let r = v.sync()?;
@@ -551,6 +583,7 @@ fn run(cli: &Cli, ctx: &fmt::Ctx, out: &mut Vec<u8>) -> Result<i32, Error> {
         Cmd::New(a) => write::new(out, ctx, &v, a)?,
         Cmd::Log(a) => write::log(out, ctx, &v, a)?,
         Cmd::Mv { from, to } => write::mv(out, ctx, &v, from, to)?,
+        Cmd::Flag(a) => write::flag(out, ctx, &v, a)?,
         Cmd::Sync { .. } | Cmd::Ui { .. } => unreachable!(),
     };
     timing(g, "command", t);

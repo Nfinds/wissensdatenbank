@@ -211,6 +211,9 @@ pub(crate) fn search(v: &Vault, q: &SearchQuery) -> Result<SearchResult> {
         if q.status.is_some() && q.status != m.status {
             continue;
         }
+        if !q.include_superseded && q.status != Some(NoteStatus::Superseded) && m.status == Some(NoteStatus::Superseded) {
+            continue;
+        }
         if let Some(p) = &q.project
             && !m.project.as_deref().is_some_and(|mp| fold(mp) == fold(p)) {
                 continue;

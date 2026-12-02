@@ -35,7 +35,7 @@ pub use error::{Error, Result, exit};
 pub use frontmatter::{FmEntry, FmProblem, FmValue, Frontmatter, FrontmatterState};
 pub use model::*;
 /// UTC-Datum `JJJJ-MM-TT` zu Sekunden seit 1970.
-pub use query::date_of_mtime as date_of_secs;
+pub use query::{date_of_mtime as date_of_secs, days_from_date};
 pub use note::{ParsedNote, parse_note};
 pub use vault::{OpenOptions, ReadView, Vault, split_address};
 

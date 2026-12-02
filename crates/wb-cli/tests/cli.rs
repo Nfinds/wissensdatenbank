@@ -140,12 +140,42 @@ fn context_without_target_lists_projects_and_search_marks_superseded() {
     let s = stdout(&run(t.path(), &["context", "Demo", "--budget", "50000"]));
     assert!(s.contains("  superseded: 1 (wb search -p Demo -s superseded <begriffe>)"), "{s}");
     assert!(!s.contains("  Alt "), "{s}");
-    // Suche: Markierung und Filter
+    // Suche: standardmäßig ohne superseded; mit --all oder -s superseded sichtbar und markiert
     let s = stdout(&run(t.path(), &["search", "Okapi", "früher", "--limit", "1"]));
+    assert!(!s.contains(" superseded"), "{s}");
+    let s = stdout(&run(t.path(), &["search", "Okapi", "früher", "--all", "--limit", "1"]));
     assert!(s.lines().nth(1).is_some_and(|l| l.contains(" superseded")), "{s}");
     let o = run(t.path(), &["search", "Okapi", "-s", "superseded"]);
     assert!(stdout(&o).contains("hits=1-1/1"), "{}", stdout(&o));
     assert_eq!(run(t.path(), &["search", "Okapi", "-s", "veraltet"]).status.code(), Some(2));
+}
+
+#[test]
+fn flag_stale_superseded_and_clear() {
+    let (_t, vault, index) = fixture();
+    let o = wb(&vault, &index, &["new", "Altlast Test", "-p", "demo", "--date", "2026-12-01"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+
+    // --stale setzt flagged_stale + state und erscheint in wb check als Warning
+    let o = wb(&vault, &index, &["flag", "Projects/Demo/Altlast Test", "--stale", "--reason", "Port geaendert", "--date", "2026-12-02"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).contains("flagged-stale"), "{}", stdout(&o));
+    let chk = wb(&vault, &index, &["check", "Projects/Demo/", "--no-age"]);
+    assert!(stdout(&chk).contains("warn flagged-stale"), "{}", stdout(&chk));
+
+    // --clear entfernt die Markierung wieder
+    let o = wb(&vault, &index, &["flag", "Projects/Demo/Altlast Test", "--clear"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let chk = wb(&vault, &index, &["check", "Projects/Demo/", "--no-age"]);
+    assert!(!stdout(&chk).contains("flagged-stale"), "{}", stdout(&chk));
+
+    // --superseded setzt status: superseded und blendet die Notiz in Standard-Suche aus
+    let o = wb(&vault, &index, &["flag", "Projects/Demo/Altlast Test", "--superseded", "--reason", "abgeloest"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let s = wb(&vault, &index, &["search", "Altlast", "-t", "topic"]);
+    assert_eq!(s.status.code(), Some(1), "{}", stdout(&s));
+    let s_all = wb(&vault, &index, &["search", "Altlast", "-t", "topic", "--all"]);
+    assert!(s_all.status.success() && stdout(&s_all).contains(" superseded"), "{}", stdout(&s_all));
 }
 
 fn snapshot(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {

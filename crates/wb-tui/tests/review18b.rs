@@ -89,9 +89,10 @@ mod core_tests {
             &f.vault,
             "Projects/Demo Alpha/00 Overview.md",
             "overview",
-            "# Demo Alpha\n\n## Stand\n\nLäuft.\n\n## Offen\n\nNoch nichts Festes, erst die Messung abwarten.\n",
+            "# Demo Alpha\n\n## Stand\n\nLäuft.\n\n## Offen\n\n- Noch nichts Festes, erst die Messung abwarten.\n- Punkt B\n- Punkt C\n",
         );
-        write(&f.vault, "Projects/Demo Alpha/Thema Eins.md", "topic", "# Thema Eins\n\n## Offen\n\n- Punkt A\n- Punkt B\n- Punkt C\n");
+        // Historische Listenpunkte in Themennotizen zählen nicht mehr als offener Projektvorrat
+        write(&f.vault, "Projects/Demo Alpha/Thema Eins.md", "topic", "# Thema Eins\n\n## Offen\n\n- Alt A\n- Alt B\n");
         let v = open(&f);
         let src = CoreSource::with_today(&v, today());
         let col = src.projects()[0].open_points;

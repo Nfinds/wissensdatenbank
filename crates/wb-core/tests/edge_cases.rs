@@ -703,7 +703,9 @@ fn search_demotes_sources_and_superseded_and_filters_status() {
     let fx = Fx::new();
     weights_fixture(&fx);
     let v = fx.synced();
-    let r = v.search(&q("Kranich")).unwrap();
+    let r_default = v.search(&q("Kranich")).unwrap();
+    assert_eq!(hit_paths(&r_default), ["Projects/W/Neu.md", "Sources/Web/Vogel.md"], "Standardsuche blendet superseded aus");
+    let r = v.search(&SearchQuery { include_superseded: true, ..q("Kranich") }).unwrap();
     assert_eq!(hit_paths(&r), ["Projects/W/Neu.md", "Projects/W/Alt.md", "Sources/Web/Vogel.md"], "gleicher Text: aktuell > überholt (×0,7) = Quelle (×0,7), Gleichstand nach Pfad");
     assert!((r.hits[1].score - r.hits[2].score).abs() < 1e-6 && r.hits[1].score < r.hits[0].score);
     assert_eq!(r.hits[1].status, Some(NoteStatus::Superseded));

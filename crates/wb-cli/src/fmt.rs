@@ -416,6 +416,7 @@ pub(crate) fn search(out: &mut Vec<u8>, ctx: &Ctx, v: &Vault, a: &SearchArgs) ->
         kind: parse_kind(&a.kind)?,
         prefix: a.prefix.clone(),
         status,
+        include_superseded: a.all,
         offset: a.offset,
         limit: a.limit,
         per_note: a.per_note,
@@ -439,6 +440,9 @@ pub(crate) fn search(out: &mut Vec<u8>, ctx: &Ctx, v: &Vault, a: &SearchArgs) ->
         }
         if let Some(s) = &a.status {
             c.opt("-s", s);
+        }
+        if a.all {
+            c.flag("--all");
         }
         if a.per_note != crate::SEARCH_PER_NOTE {
             c.opt("--per-note", &a.per_note.to_string());
@@ -577,16 +581,23 @@ pub(crate) fn search(out: &mut Vec<u8>, ctx: &Ctx, v: &Vault, a: &SearchArgs) ->
     }
 
     // Zeilen vorbereiten, dann nach Budget packen
+    let today_days = days_from_date(&local_today());
     let mut blocks: Vec<(String, &SearchHit)> = Vec::new();
     for h in &r.hits {
+        let age_tag = match (today_days, h.date.as_deref().and_then(days_from_date)) {
+            (Some(t), Some(d)) if t - d >= 60 => format!(" [ALT:{}d]", t - d),
+            (Some(t), Some(d)) if t - d >= 30 => format!(" ({}d)", t - d),
+            _ => String::new(),
+        };
         let mut head = format!(
-            "{} {} L{}-{} {} {} ~{}t",
+            "{} {} L{}-{} {} {}{} ~{}t",
             h.rank,
             h.address,
             h.line_start,
             h.line_end,
             h.note_type,
             h.date.as_deref().unwrap_or("-"),
+            age_tag,
             h.tokens
         );
         if h.kind != SectionKind::Other {
@@ -1688,7 +1699,8 @@ pub(crate) fn check(out: &mut Vec<u8>, ctx: &Ctx, v: &Vault, a: &CheckArgs) -> R
             return Err(Error::NotFound { what: "Pfad im Vault", query: p.clone(), suggestions: Vec::new() });
         }
     }
-    let mut f = v.check(&CheckOptions { prefix: a.prefix.clone(), today: a.today.clone(), stale_days: None })?;
+    let today = if a.no_age { None } else { Some(a.today.clone().unwrap_or_else(local_today)) };
+    let mut f = v.check(&CheckOptions { prefix: a.prefix.clone(), today, stale_days: None })?;
     // §23.2: Fehler vor Warnungen vor Hinweisen, darin wie bisher nach Pfad und Zeile; so
     // schneidet `--limit` nie einen Fehler hinter Hinweisen ab. Gilt für Text und JSON.
     f.sort_by_key(|x| x.severity);
@@ -1712,6 +1724,9 @@ pub(crate) fn check(out: &mut Vec<u8>, ctx: &Ctx, v: &Vault, a: &CheckArgs) -> R
         }
         if let Some(t) = &a.today {
             c.opt("--today", t);
+        }
+        if a.no_age {
+            c.flag("--no-age");
         }
         if a.strict {
             c.flag("--strict");

@@ -443,6 +443,9 @@ pub struct SearchQuery {
     pub prefix: Option<String>,
     /// Nur Notizen mit diesem `status` (z. B. gezielt die überholten).
     pub status: Option<NoteStatus>,
+    /// Auch überholte Notizen (`status: superseded`) in Treffern einschließen (Standard: nein).
+    #[serde(default)]
+    pub include_superseded: bool,
     /// Treffer überspringen (Blättern).
     pub offset: usize,
     /// Höchstzahl Treffer; das Budget kürzt in der CLI zusätzlich.
@@ -460,6 +463,7 @@ impl Default for SearchQuery {
             kind: None,
             prefix: None,
             status: None,
+            include_superseded: false,
             offset: 0,
             limit: 10,
             per_note: 2,
@@ -727,4 +731,27 @@ pub struct MoveReport {
     pub links: u32,
     /// Geänderte Notizen (neuer Pfad) mit Zahl der umgeschriebenen Links, nach Pfad.
     pub changed: Vec<(NotePath, u32)>,
+}
+
+/// Auftrag für [`crate::Vault::flag_note`]: schnelle Markierung einer Notiz (`--stale`, `--superseded`, `--clear`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FlagNote {
+    /// Notizadresse (voller Pfad oder voller Dateiname).
+    pub note: String,
+    /// Markiert die Notiz als möglicherweise veraltet (`flagged_stale` + `state`).
+    pub stale: bool,
+    /// Setzt `status: superseded` (und entfernt `flagged_stale`).
+    pub superseded: bool,
+    /// Entfernt `flagged_stale`, `flagged_reason` und ggf. `flagged-stale`-`state`.
+    pub clear: bool,
+    /// Optionaler Grund.
+    pub reason: Option<String>,
+    /// Datum (Standard: heute).
+    pub date: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlagReport {
+    pub path: NotePath,
+    pub action: String,
 }

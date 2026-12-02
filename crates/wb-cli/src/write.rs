@@ -5,7 +5,7 @@ use std::io::Read;
 use wb_core::*;
 
 use crate::fmt::{CmdLine, Ctx, clean, json};
-use crate::{LogArgs, Mode, NewArgs};
+use crate::{FlagArgs, LogArgs, Mode, NewArgs};
 
 type Res = std::result::Result<i32, Error>;
 
@@ -68,8 +68,17 @@ pub(crate) fn log(out: &mut Vec<u8>, ctx: &Ctx, v: &Vault, a: &LogArgs) -> Res {
         a.text.join(" ")
     };
     let time = a.time.as_ref().map(|t| if t == "now" { local_time() } else { t.clone() });
-    let r = v.append_journal(&NewJournalEntry { text, note: a.note.clone(), date: a.date.clone(), time })?;
+    let r = v.append_journal(&NewJournalEntry { text: text.clone(), note: a.note.clone(), date: a.date.clone(), time })?;
     v.sync()?;
+    if !a.no_git && v.root().join(".git").exists() {
+        let mut files = vec![r.file.as_str().to_string()];
+        if let Some(n) = &a.note
+            && let Ok(p) = v.resolve(n)
+        {
+            files.push(p.as_str().to_string());
+        }
+        git_commit_selected(v.root(), &files, &format!("wb: {}", text.trim()));
+    }
     if mode == Mode::Json {
         json(out, &r);
         return Ok(exit::OK);
@@ -96,4 +105,42 @@ pub(crate) fn mv(out: &mut Vec<u8>, ctx: &Ctx, v: &Vault, from: &str, to: &str) 
         line(out, &l);
     }
     Ok(exit::OK)
+}
+
+pub(crate) fn flag(out: &mut Vec<u8>, ctx: &Ctx, v: &Vault, a: &FlagArgs) -> Res {
+    let mode = ctx.mode;
+    let r = v.flag_note(&FlagNote {
+        note: a.note.clone(),
+        stale: a.stale,
+        superseded: a.superseded,
+        clear: a.clear,
+        reason: a.reason.clone(),
+        date: a.date.clone(),
+    })?;
+    if mode == Mode::Json {
+        json(out, &r);
+        return Ok(exit::OK);
+    }
+    line(out, &format!("flagged {} {}", r.path, r.action));
+    Ok(exit::OK)
+}
+
+/// Selektiver Git-Commit nur auf die angegebenen Dateien (nie `git add -A`), best-effort.
+fn git_commit_selected(root: &std::path::Path, files: &[String], msg: &str) {
+    let msg: String = msg.chars().take(120).collect();
+    let mut add = std::process::Command::new("git");
+    add.arg("-C").arg(root).arg("add").arg("--");
+    for f in files {
+        add.arg(f);
+    }
+    let Ok(st) = add.output() else { return };
+    if !st.status.success() {
+        return;
+    }
+    let mut commit = std::process::Command::new("git");
+    commit.arg("-C").arg(root).arg("commit").arg("-m").arg(&msg).arg("--");
+    for f in files {
+        commit.arg(f);
+    }
+    let _ = commit.output();
 }

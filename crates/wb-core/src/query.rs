@@ -359,7 +359,7 @@ pub(crate) fn find_section<'a>(note: &'a Note, spec: &str) -> Result<&'a Section
 // ---------- Datum ----------
 
 /// Tage seit 1970-01-01 für `JJJJ-MM-TT`.
-pub(crate) fn days_from_date(s: &str) -> Option<i64> {
+pub fn days_from_date(s: &str) -> Option<i64> {
     let y: i64 = s.get(0..4)?.parse().ok()?;
     let m: i64 = s.get(5..7)?.parse().ok()?;
     let d: i64 = s.get(8..10)?.parse().ok()?;
@@ -409,7 +409,9 @@ pub(crate) fn projects(v: &Vault) -> Result<Vec<ProjectInfo>> {
     {
         let mut st = conn.prepare_cached(
             "SELECT n.project, sum(s.list_items) FROM sections s JOIN notes n ON n.id = s.note_id
-             WHERE s.kind = 'open' AND n.project IS NOT NULL GROUP BY n.project",
+             WHERE s.kind = 'open' AND n.project IS NOT NULL
+               AND n.ntype = 'overview' AND (n.status IS NULL OR lower(n.status) = 'active')
+             GROUP BY n.project",
         )?;
         for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
             let (p, c) = r?;

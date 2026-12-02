@@ -84,17 +84,33 @@ its instruction file (`CLAUDE.md`, `AGENTS.md`). The output format, budgets and 
 | Command | What it does |
 |---|---|
 | `wb context` | Entry point: one project at a glance, or the list of all projects |
-| `wb search` | Search by section, in German and English, tolerant of typos, umlauts and compounds |
+| `wb search` | Search by section, in German and English, tolerant of typos, umlauts and compounds. Hides `superseded` by default (`--all` for history) and tags aging hits |
 | `wb read` | Read one note, one section or a line range, never more than the budget |
 | `wb new` | Create a note with valid frontmatter and link it in the project overview. Never overwrites |
-| `wb log` | Append one line to the journal, safe with several agents at once |
+| `wb log` | Append one line to the journal, safe with several agents at once (selectively commits note + journal when the vault is a Git repo) |
 | `wb mv` | Rename or move a note and rewrite every link that points to it |
-| `wb check` | Find dead links, broken frontmatter, orphaned or oversized notes and suspected secrets |
+| `wb flag` | Mark-only lifecycle flag: `--stale`, `--superseded`, or `--clear` without rewriting the note mid-task |
+| `wb check` | Find dead links, broken frontmatter, stale active notes (uses today's date by default), flagged notes, orphaned or oversized notes and suspected secrets |
 | `wb sync` | Bring the index up to date. Runs by itself before every read |
 | `wb ui`, `wb stats` | The terminal views for people |
 
 Every read command takes `--budget <tokens>` as a hard limit. Whatever is cut off is named by a
 `more:` line with the exact command that continues. `--json` gives the same fields for parsers.
+
+## Keeping your vault clean
+
+Agent vaults rot when temporary status notes and timeless decisions mix together. `wb` ships with
+built-in hygiene defaults and an optional agent skill:
+
+- **No stale noise in search:** `wb search` excludes `status: superseded` by default (`--all` to
+  include history) and highlights older hits directly on the result line.
+- **Mark-only mid-task:** When an agent hits an outdated fact, it runs
+  `wb flag "<note>" --stale --reason "<why>"` instead of derailing the task. `wb check` surfaces
+  flagged notes as warnings.
+- **Included hygiene skill & script:** Copy [`skills/wb-hygiene/SKILL.md`](skills/wb-hygiene/SKILL.md)
+  into your agent's skills folder (Antigravity, Claude Code, Codex) and use
+  [`scripts/wb-hygiene.ps1`](scripts/wb-hygiene.ps1) for read-only audits, one-time backlog
+  resets (`-Mode Bankruptcy`), and idle-guarded auto-hygiene (`-Mode AutoHygiene`).
 
 ## A terminal UI for you
 

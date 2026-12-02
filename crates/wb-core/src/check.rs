@@ -1,7 +1,7 @@
 //! Prüfregeln (Ausgangspunkt: ein früheres Lint-Skript für das Wiki, erweitert um Frontmatter,
 //! Mehrdeutigkeit, Größe, Verwaisung und Alter).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::params;
 
@@ -42,11 +42,15 @@ pub(crate) fn check(v: &Vault, opts: &CheckOptions) -> Result<Vec<Finding>> {
     let stale = opts.stale_days.unwrap_or(60) as i64;
     let mut projects_with_overview = BTreeSet::new();
     let mut projects = BTreeSet::new();
+    let mut project_status: BTreeMap<String, NoteStatus> = BTreeMap::new();
     for (m, _) in &metas {
         if let Some(p) = &m.project {
             projects.insert(p.clone());
             if m.path.is_overview() {
                 projects_with_overview.insert(p.clone());
+                if let Some(st) = m.status_kind() {
+                    project_status.insert(p.clone(), st);
+                }
             }
         }
     }
@@ -96,22 +100,45 @@ pub(crate) fn check(v: &Vault, opts: &CheckOptions) -> Result<Vec<Finding>> {
                 push(&mut out, &m.path, 1, "fm-status", Severity::Info, "status gilt nur für overview und topic".into(), "status entfernen");
             }
         }
+        let note_inactive = matches!(m.status_kind(), Some(NoteStatus::Paused | NoteStatus::Done | NoteStatus::Superseded));
+        let proj_inactive = m
+            .project
+            .as_ref()
+            .and_then(|p| project_status.get(p))
+            .is_some_and(|st| matches!(st, NoteStatus::Paused | NoteStatus::Done | NoteStatus::Superseded));
+        if let Some(st) = m.state.as_deref()
+            && st.starts_with("flagged-stale")
+            && !m.is_superseded()
+        {
+            push(
+                &mut out,
+                &m.path,
+                1,
+                "flagged-stale",
+                Severity::Warning,
+                format!("als veraltet markiert ({st})"),
+                "prüfen und aktualisieren (`wb flag --clear`) oder ablösen (`wb flag --superseded`)",
+            );
+        }
         if let Some(c) = &m.checked_on {
             match crate::query::days_from_date(c) {
                 None => push(&mut out, &m.path, 1, "fm-date", Severity::Warning, format!("checked_on `{c}` ist kein Datum"), "JJJJ-MM-TT"),
                 Some(d) => {
                     if let Some(t) = today
-                        && t - d > stale {
-                            push(
-                                &mut out,
-                                &m.path,
-                                1,
-                                "stale",
-                                Severity::Info,
-                                format!("checked_on {c} ist {} Tage alt", t - d),
-                                "Inhalt prüfen und checked_on erneuern",
-                            );
-                        }
+                        && !note_inactive
+                        && !proj_inactive
+                        && t - d > stale
+                    {
+                        push(
+                            &mut out,
+                            &m.path,
+                            1,
+                            "stale",
+                            Severity::Info,
+                            format!("checked_on {c} ist {} Tage alt", t - d),
+                            "Inhalt prüfen und checked_on erneuern",
+                        );
+                    }
                 }
             }
         }

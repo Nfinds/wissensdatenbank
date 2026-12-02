@@ -196,6 +196,11 @@ impl Vault {
         crate::write::move_note(self, from, to)
     }
 
+    /// Notiz schnell markieren (`--stale`, `--superseded`, `--clear`), ohne den Inhalt umzuschreiben.
+    pub fn flag_note(&self, f: &FlagNote) -> Result<FlagReport> {
+        crate::write::flag_note(self, f)
+    }
+
     /// Absoluter Dateipfad einer Notiz.
     pub fn file_path(&self, path: &NotePath) -> PathBuf {
         crate::query::fs_path(self, path)

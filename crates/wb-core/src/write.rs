@@ -1100,3 +1100,76 @@ pub(crate) fn move_note(v: &Vault, from_addr: &str, to_input: &str) -> Result<Mo
     let links = changed.iter().map(|c| c.1).sum();
     Ok(MoveReport { from, to, links, changed })
 }
+
+// ---------------- flag ----------------
+
+pub(crate) fn flag_note(v: &Vault, f: &FlagNote) -> Result<FlagReport> {
+    let _lock = begin_write(v, "wb flag")?;
+    let modes = usize::from(f.stale) + usize::from(f.superseded) + usize::from(f.clear);
+    if modes != 1 {
+        return Err(Error::Usage {
+            message: "genau einen Modus angeben: --stale, --superseded oder --clear".into(),
+            hint: Some("wb flag <Notiz> --stale --reason \"Grund\"".into()),
+        });
+    }
+    let date = f.date.clone().unwrap_or_else(local_today);
+    if !valid_date(&date) {
+        return Err(Error::usage(format!("kein Datum: {date} (JJJJ-MM-TT)")));
+    }
+    let reason = f.reason.as_deref().map(|r| strip_controls(r).trim().to_string()).filter(|r| !r.is_empty());
+    if let Some(r) = &reason {
+        single_line("--reason", r)?;
+    }
+    v.sync()?;
+    let path = crate::query::resolve_exact(v, &f.note)?;
+    if crate::model::is_journal_path(&path) {
+        return Err(Error::Usage { message: format!("Journaldatei kann nicht markiert werden: {path}"), hint: None });
+    }
+    let full = crate::query::fs_path(v, &path);
+    let raw = fs::read_to_string(&full).map_err(|e| Error::io(&full, e))?;
+    let (bom, text) = match raw.strip_prefix('\u{feff}') {
+        Some(rest) => (true, rest),
+        None => (false, raw.as_str()),
+    };
+    let sp = crate::frontmatter::split(text);
+    let mut fm = match sp.state {
+        crate::frontmatter::FrontmatterState::Present { fm, .. } => fm,
+        _ => crate::frontmatter::Frontmatter::default(),
+    };
+    let action = if f.stale {
+        fm.set("flagged_stale", crate::frontmatter::FmValue::Scalar(date.clone()));
+        let state_val = match &reason {
+            Some(r) => {
+                fm.set("flagged_reason", crate::frontmatter::FmValue::Scalar(r.clone()));
+                format!("flagged-stale ({date}): {r}")
+            }
+            None => format!("flagged-stale ({date})"),
+        };
+        fm.set("state", crate::frontmatter::FmValue::Scalar(state_val));
+        "flagged-stale".to_string()
+    } else if f.superseded {
+        fm.set("status", crate::frontmatter::FmValue::Scalar("superseded".into()));
+        fm.remove("flagged_stale");
+        if let Some(r) = &reason {
+            fm.set("flagged_reason", crate::frontmatter::FmValue::Scalar(r.clone()));
+        }
+        if fm.get_str("state").is_some_and(|s| s.starts_with("flagged-stale")) {
+            fm.remove("state");
+        }
+        "superseded".to_string()
+    } else {
+        fm.remove("flagged_stale");
+        fm.remove("flagged_reason");
+        if fm.get_str("state").is_some_and(|s| s.starts_with("flagged-stale")) {
+            fm.remove("state");
+        }
+        "cleared".to_string()
+    };
+    let mut out = crate::frontmatter::replace_in_text(text, &fm);
+    if bom {
+        out.insert(0, '\u{feff}');
+    }
+    crate::fsutil::write_atomic(&full, out.as_bytes()).map_err(|e| Error::io(&full, e))?;
+    v.sync()?;
+    Ok(FlagReport { path, action })
+}
