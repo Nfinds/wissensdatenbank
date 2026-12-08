@@ -3,6 +3,9 @@
 # Windows, needs Rust, Python 3 with Pillow and Google Chrome (used only as a headless renderer).
 #   powershell -ExecutionPolicy Bypass -File docs\screenshots.ps1
 $ErrorActionPreference = "Stop"
+# The demo vault is dated around mid-November 2026: pin "today" so ages, heatmap and "changed in
+# 7 days" look the same on every run instead of drifting with the calendar.
+$env:WB_TODAY = "2026-11-18"
 $root = Split-Path $PSScriptRoot -Parent
 $docs = $PSScriptRoot
 $img = Join-Path $docs "img"

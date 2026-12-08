@@ -19,16 +19,16 @@ fn active_means_status_active_and_periods_are_named() {
     let mut app = App::new(&src, Theme::mono());
     let t = text_of(&app, 130, 30);
     let head = t.lines().nth(1).unwrap().to_string();
-    assert!(head.contains(&format!("{want} aktiv")), "Kopfsatz: {head}");
-    assert!(head.contains("in 7 Tagen geändert"), "Zeitraum fehlt: {head}");
+    assert!(head.contains(&format!("{want} active")), "Kopfsatz: {head}");
+    assert!(head.contains("changed in 7 days"), "Zeitraum fehlt: {head}");
     // enge Fassung nennt den Zeitraum ebenfalls
     let narrow = text_of(&app, 80, 24).lines().nth(1).unwrap().to_string();
-    assert!(narrow.contains("in 7 T. geändert"), "{narrow}");
+    assert!(narrow.contains("changed in 7 d"), "{narrow}");
     // Filter `f`: Hinweis und Kopfsatz nennen 30 Tage
-    assert!(t.contains("f 30 Tage"), "{t}");
+    assert!(t.contains("f 30 days"), "{t}");
     app.press("f");
     let t = text_of(&app, 130, 30);
-    assert!(t.lines().nth(1).unwrap().contains("30 Tagen"), "{t}");
+    assert!(t.lines().nth(1).unwrap().contains("30 days"), "{t}");
 }
 
 #[test]
@@ -36,7 +36,7 @@ fn singular_in_the_headline() {
     let src = FixtureSource::with_projects(1);
     let app = App::new(&src, Theme::mono());
     let head = text_of(&app, 120, 30).lines().nth(1).unwrap().to_string();
-    assert!(head.starts_with(" 1 Projekt ") && !head.contains("1 Projekte"), "{head}");
+    assert!(head.starts_with(" 1 project ") && !head.contains("1 projects"), "{head}");
 }
 
 // ---- Echte Kernabfragen: Offen, Befunde, Ortszeit ----
@@ -99,8 +99,8 @@ mod core_tests {
         assert_eq!(col, 3);
         let app = App::new(&src, Theme::mono());
         let t = text_of(&app, 160, 45);
-        let detail = t.lines().find(|l| l.contains("Offen   ")).unwrap_or_else(|| panic!("kein Offen-Feld:\n{t}"));
-        assert!(detail.contains(&format!("Offen   {col} · Noch nichts Festes")), "{detail}");
+        let detail = t.lines().find(|l| l.contains("open     ")).unwrap_or_else(|| panic!("kein Offen-Feld:\n{t}"));
+        assert!(detail.contains(&format!("open     {col} · Noch nichts Festes")), "{detail}");
         // dieselbe Zahl in der Spalte
         let row = t.lines().find(|l| l.contains("Demo Alpha") && !l.contains('▸')).unwrap();
         assert!(row.split_whitespace().any(|w| w == col.to_string()), "Spalte: {row}");
@@ -140,13 +140,13 @@ mod core_tests {
         let mut app = App::new(&src, Theme::mono());
         let t = text_of(&app, 160, 45);
         let bad = src.projects().iter().filter(|p| p.findings.total() > 0).count();
-        assert!(t.lines().nth(1).unwrap().contains(&format!("Befunde in {bad}")), "{}", t.lines().nth(1).unwrap());
+        assert!(t.lines().nth(1).unwrap().contains(&format!("{bad} with findings")), "{}", t.lines().nth(1).unwrap());
         if alpha.findings.other > 0 {
-            let sel = t.lines().find(|l| l.contains('▸')).unwrap_or_else(|| panic!("keine Auswahl:\n{t}"));
-            assert!(sel.contains("Befunde") && sel.contains("andere"), "{sel}");
+            let sel = t.lines().find(|l| l.contains("findings ") && !l.contains("with findings")).unwrap_or_else(|| panic!("keine Auswahl:\n{t}"));
+            assert!(sel.contains("findings") && sel.contains("other"), "{sel}");
             app.press("Enter");
             let p = text_of(&app, 160, 45);
-            assert!(p.lines().nth(1).unwrap().contains("andere"), "Projektkarte: {}", p.lines().nth(1).unwrap());
+            assert!(p.lines().nth(1).unwrap().contains("other"), "Projektkarte: {}", p.lines().nth(1).unwrap());
         }
     }
 

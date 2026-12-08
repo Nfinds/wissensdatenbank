@@ -98,8 +98,8 @@ impl App<'_> {
                         label: other.to_string(),
                         tag: match (e.links, e.shared_sources) {
                             (l, 0) => format!("{l}L"),
-                            (0, s) => format!("{s}Q"),
-                            (l, s) => format!("{l}L {s}Q"),
+                            (0, s) => format!("{s}S"),
+                            (l, s) => format!("{l}L {s}S"),
                         },
                         mark: ' ',
                         old: self.project(other).is_some_and(|p| p.status == Some(Status::Superseded)),
@@ -302,14 +302,14 @@ impl App<'_> {
         // Spaltenköpfe
         let heads = |col: i32| -> &str {
             match (level, col) {
-                (_, 0) => "Fokus",
-                (Level::Notes, c) if c < 0 => "Eingehend",
-                (Level::Notes, _) => "Ausgehend",
-                (Level::Projects, _) => "Verbunden",
+                (_, 0) => "Focus",
+                (Level::Notes, c) if c < 0 => "Incoming",
+                (Level::Notes, _) => "Outgoing",
+                (Level::Projects, _) => "Connected",
             }
         };
         for col in -ego.left..=ego.right {
-            // zweite Stufe kurz: „Ausgehend ·2“ statt einer abgeschnittenen Erklärung
+            // zweite Stufe kurz: „Outgoing ·2“ statt einer abgeschnittenen Erklärung
             let t = if col.abs() == 2 { format!("{} ·2", heads(col)) } else { heads(col).to_string() };
             put(buf, x_of(col), r.y, &truncate(&t, colw as usize, g.ellipsis), colw as usize, theme.dim());
         }
@@ -439,7 +439,7 @@ impl App<'_> {
         for (col, row, n) in &ego.overflow {
             let y = y0 + *row as u16;
             if y < r.y + r.height {
-                put(buf, x_of(*col), y, &truncate(&format!("… +{n} weitere"), colw as usize, g.ellipsis), colw as usize, theme.dim());
+                put(buf, x_of(*col), y, &truncate(&format!("… +{n} more"), colw as usize, g.ellipsis), colw as usize, theme.dim());
             }
         }
     }
@@ -473,18 +473,18 @@ impl App<'_> {
             Level::Notes => match self.doc(&focus) {
                 Some(d) => {
                     let l = self.links_of(&focus);
-                    format!("{} · {} eingehend · {} ausgehend", d.info.title, l.inc.len(), l.out.len())
+                    format!("{} · {} incoming · {} outgoing", d.info.title, l.inc.len(), l.out.len())
                 }
-                None => "Keine Notiz im Fokus".to_string(),
+                None => "No note in focus".to_string(),
             },
             Level::Projects => {
                 let connected: HashSet<&str> = self.edges.iter().flat_map(|e| [e.a.as_str(), e.b.as_str()]).collect();
                 let k = self.edges.iter().filter(|e| e.a == focus || e.b == focus).count();
                 if focus.is_empty() {
-                    return format!("{} von {} Projekten sind verbunden", connected.len(), self.projects.len());
+                    return format!("{} of {} projects are connected", connected.len(), self.projects.len());
                 }
                 format!(
-                    "{} von {} Projekten sind verbunden · {focus} hat {k} Nachbarn",
+                    "{} of {} projects are connected · {focus} has {k} neighbours",
                     connected.len(),
                     self.projects.len()
                 )
@@ -493,15 +493,15 @@ impl App<'_> {
     }
 
     pub(crate) fn graph_hints(&self) -> Vec<(&'static str, &'static str)> {
-        let mut v = vec![("←↑↓→", "wählen"), ("o", "lesen"), ("d", "Tiefe"), ("p", "Notizen/Projekte")];
+        let mut v = vec![("←↑↓→", "select"), ("o", "read"), ("d", "depth"), ("p", "notes/projects")];
         // Enter wirkt nur auf einen gewählten Knoten (am Fokus selbst tut es nichts)
         if self.gr.sel.is_some() {
-            v.insert(1, ("Enter", "Fokus setzen"));
+            v.insert(1, ("Enter", "set focus"));
         }
         if self.gr.level == Level::Projects {
-            v.insert(v.len() - 3, ("Tab", "nächstes"));
+            v.insert(v.len() - 3, ("Tab", "next"));
         }
-        v.push(("Esc", "zurück"));
+        v.push(("Esc", "back"));
         v
     }
 
@@ -614,10 +614,10 @@ impl App<'_> {
         let rect = self.graph_rect(body);
         // Kopfzeile des Graphen
         let level_name = match self.gr.level {
-            Level::Notes => "Notizen",
-            Level::Projects => "Projekte",
+            Level::Notes => "notes",
+            Level::Projects => "projects",
         };
-        let t = format!("Ebene {level_name} · Tiefe {} · d Tiefe · p Ebene", self.gr.depth);
+        let t = format!("level {level_name} · depth {} · d depth · p level", self.gr.depth);
         put(buf, body.x + 1, body.y, &truncate(&t, body.width as usize - 2, g.ellipsis), body.width as usize - 2, theme.dim());
 
         let sel_id = self.gr.sel.clone();
@@ -628,7 +628,7 @@ impl App<'_> {
             let rank = self.project_ranking();
             if body.width >= 100 {
                 let lw = 32usize;
-                put(buf, body.x + 1, body.y + 2, "Verbindungsstärke", lw, theme.title());
+                put(buf, body.x + 1, body.y + 2, "Connection strength", lw, theme.title());
                 let max = rank.first().map(|r| r.1).unwrap_or(1).max(1);
                 let rows = (body.height as usize).saturating_sub(5);
                 let pos = rank.iter().position(|(n, _)| *n == focus).unwrap_or(0);
@@ -656,12 +656,12 @@ impl App<'_> {
             islands.sort();
             let y = body.y + body.height - 2;
             let list = islands.join(", ");
-            let head = format!("Ohne Verbindung ({}): ", islands.len());
+            let head = format!("Unconnected ({}): ", islands.len());
             put(buf, body.x + 1, y, &head, head.chars().count(), theme.title());
             let hw = head.chars().count();
             let rest = body.width as usize - 2;
             let room = rest.saturating_sub(hw);
-            let text = if list.is_empty() { "keine".to_string() } else { list };
+            let text = if list.is_empty() { "none".to_string() } else { list };
             let lines = crate::text::wrap(&[(text, theme.dim())], room.max(10), 0, 0);
             if let Some(l0) = lines.first() {
                 crate::text::put_spans(buf, body.x + 1 + hw as u16, y, l0, room);

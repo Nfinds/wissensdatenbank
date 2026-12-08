@@ -33,35 +33,35 @@ impl App<'_> {
 
     pub(crate) fn project_headline(&self) -> String {
         let Some(name) = self.pm.name.as_deref().filter(|n| !n.is_empty()) else {
-            return "Kein Projekt gewählt – in der Übersicht mit Enter öffnen".to_string();
+            return "No project selected – open one with Enter in the overview".to_string();
         };
         match self.project(name) {
             Some(p) => {
                 let age = p.last_change.map(|d| self.today.since(d).max(0));
                 let ago = match age {
-                    Some(0) => "heute".to_string(),
+                    Some(0) => "today".to_string(),
                     Some(a) => age_label(Some(a)),
-                    None => "unbekannt".to_string(),
+                    None => "unknown".to_string(),
                 };
                 let bef = match (p.findings.total(), p.findings.other) {
                     (0, _) => String::new(),
-                    (t, 0) => format!(" · {t} {}", if t == 1 { "Befund" } else { "Befunde" }),
-                    (t, o) => format!(" · {t} {}, {o} andere", if t == 1 { "Befund" } else { "Befunde" }),
+                    (t, 0) => format!(" · {t} {}", if t == 1 { "finding" } else { "findings" }),
+                    (t, o) => format!(" · {t} {}, {o} other", if t == 1 { "finding" } else { "findings" }),
                 };
                 format!(
-                    "{name} · {} {} · {} · {ago} · {} offen{bef}",
+                    "{name} · {} {} · {} · {ago} · {} open{bef}",
                     p.notes,
-                    if p.notes == 1 { "Notiz" } else { "Notizen" },
+                    if p.notes == 1 { "note" } else { "notes" },
                     bytes_short(p.bytes),
                     p.open_points
                 )
             }
-            None => format!("{name} · {} Notizen", self.pm.notes.len()),
+            None => format!("{name} · {} notes", self.pm.notes.len()),
         }
     }
 
     pub(crate) fn project_hints(&self) -> Vec<(&'static str, &'static str)> {
-        vec![("↑↓", "wählen"), ("Enter", "lesen"), ("g", "Graph"), ("s", "Sortierung"), ("Tab", "nächstes Projekt"), ("Esc", "zurück")]
+        vec![("↑↓", "select"), ("Enter", "read"), ("g", "graph"), ("s", "sort"), ("Tab", "next project"), ("Esc", "back")]
     }
 
     pub(crate) fn project_key(&mut self, key: KeyEvent) {
@@ -108,7 +108,7 @@ impl App<'_> {
         let g = theme.glyphs();
         let order = self.pm_order();
         if order.is_empty() {
-            put(buf, body.x + 1, body.y + 1, "Keine Notizen.", 14, theme.dim());
+            put(buf, body.x + 1, body.y + 1, "No notes.", 9, theme.dim());
             return;
         }
         let pos = self.pm_sel_pos(&order);
@@ -123,7 +123,7 @@ impl App<'_> {
 
         // Stand des Projekts: Freitext aus `state`, davor die Aufzählung aus `status`
         if let Some(p) = proj.filter(|_| top == 1) {
-            let mut line = String::from("Stand");
+            let mut line = String::from("State");
             if let Some(st) = p.status {
                 line.push_str(&format!(" [{}]", st.label()));
             }
@@ -143,22 +143,22 @@ impl App<'_> {
             rw.gap();
             rw.cell("", 1, Align::Left, theme.dim(), g.ellipsis);
             rw.gap();
-            let title_w = (listw as usize).saturating_sub(41).max(10);
-            rw.cell("Thema", title_w, Align::Left, hs(NoteSort::Name), g.ellipsis);
+            let title_w = (listw as usize).saturating_sub(42).max(10);
+            rw.cell("Topic", title_w, Align::Left, hs(NoteSort::Name), g.ellipsis);
             rw.gap();
-            rw.cell("Größe", 8, Align::Left, hs(NoteSort::Size), g.ellipsis);
+            rw.cell("Size", 8, Align::Left, hs(NoteSort::Size), g.ellipsis);
             rw.gap();
-            rw.cell("Token", 5, Align::Right, theme.dim(), g.ellipsis);
+            rw.cell("Tokens", 6, Align::Right, theme.dim(), g.ellipsis);
             rw.gap();
-            rw.cell("Alter", 5, Align::Right, hs(NoteSort::Recent), g.ellipsis);
+            rw.cell("Age", 5, Align::Right, hs(NoteSort::Recent), g.ellipsis);
             rw.gap();
-            rw.cell("SOELPQ", 6, Align::Left, theme.dim(), g.ellipsis);
+            rw.cell("SODLER", 6, Align::Left, theme.dim(), g.ellipsis);
             rw.gap();
             rw.cell(FINDING_HEADER, 7, Align::Left, hs(NoteSort::Findings), g.ellipsis);
         }
 
         let off = scroll_offset(pos, order.len(), rows);
-        let title_w = (listw as usize).saturating_sub(41).max(10);
+        let title_w = (listw as usize).saturating_sub(42).max(10);
         for r in 0..rows {
             let Some(n) = order.get(off + r) else { break };
             let y = y0 + 1 + r as u16;
@@ -187,7 +187,7 @@ impl App<'_> {
             let b = size_bar(sqrt_frac(n.tokens as u64, max_tok as u64), 8, &theme);
             rw.cell(&b, 8, Align::Left, theme.bar(), g.ellipsis);
             rw.gap();
-            rw.cell(&tokens_short(n.tokens), 5, Align::Right, theme.dim(), g.ellipsis);
+            rw.cell(&tokens_short(n.tokens), 6, Align::Right, theme.dim(), g.ellipsis);
             rw.gap();
             rw.cell(&age_label(age), 5, Align::Right, theme.fresh(fr), g.ellipsis);
             rw.gap();
@@ -234,20 +234,20 @@ impl App<'_> {
             .map(|(k, _)| k.label())
             .collect();
         let info = format!(
-            "{}{}← {} eingehend · → {} ausgehend · {}",
-            if sel.superseded() { "überholt · " } else { "" },
-            if sel.findings.other > 0 { format!("{} andere Befunde · ", sel.findings.other) } else { String::new() },
+            "{}{}← {} incoming · → {} outgoing · {}",
+            if sel.superseded() { "superseded · " } else { "" },
+            if sel.findings.other > 0 { format!("{} other findings · ", sel.findings.other) } else { String::new() },
             sel.links_in,
             sel.links_out,
-            if kinds.is_empty() { "keine bekannten Abschnitte".to_string() } else { kinds.join(" · ") }
+            if kinds.is_empty() { "no known sections".to_string() } else { kinds.join(" · ") }
         );
         put(buf, body.x + 1, dy + 1, &truncate(&info, dw, g.ellipsis), dw, theme.dim());
         // Legende der Abschnittsspalte, damit niemand die Hilfe öffnen muss
         let legend = format!(
-            "S Stand · O Offen · E Entscheidungen · L Lehren · P Prüfungen · Q Quellen · {} überholt",
+            "S state · O open · D decisions · L lessons · E evidence · R sources · {} superseded",
             g.superseded
         );
-        let short = format!("S Stand O Offen E Entsch. L Lehren P Prüf. Q Quellen {} überholt", g.superseded);
+        let short = format!("S state O open D decis. L lessons E evid. R sources {} superseded", g.superseded);
         let legend = if legend.chars().count() <= dw { legend } else { short };
         put(buf, body.x + 1, dy + 2, &truncate(&legend, dw, g.ellipsis), dw, theme.dim());
 
@@ -258,7 +258,7 @@ impl App<'_> {
             for y in body.y..body.y + body.height {
                 put(buf, px - 1, y, &g.sep.to_string(), 1, theme.dim());
             }
-            put(buf, px + 1, body.y, "Nachbarschaft", 13, theme.title());
+            put(buf, px + 1, body.y, "Neighbours", 10, theme.title());
             let gr = Rect::new(px + 1, body.y + 2, pw - 1, body.height.saturating_sub(2));
             self.draw_ego_notes(buf, gr, &sel.path, 1, None);
         }

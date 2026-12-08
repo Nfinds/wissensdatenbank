@@ -35,10 +35,10 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, src: &dyn 
                     terminal.clear()?;
                     app.refresh();
                     if let Err(e) = status {
-                        app.set_message(format!("Editor ließ sich nicht starten: {e}"));
+                        app.set_message(format!("Could not start the editor: {e}"));
                     }
                 }
-                None => app.set_message("Für diese Datenquelle gibt es keine Datei zum Öffnen".to_string()),
+                None => app.set_message("This data source has no file to open".to_string()),
             }
         }
         if app.quit {
@@ -60,7 +60,7 @@ pub fn open_in_editor(file: &std::path::Path) -> io::Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(io::Error::other(format!("Beendet mit {status}")))
+        Err(io::Error::other(format!("exited with {status}")))
     }
 }
 

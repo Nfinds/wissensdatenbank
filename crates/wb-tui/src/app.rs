@@ -441,7 +441,7 @@ impl<'a> App<'a> {
                 KeyCode::Char('/') => return self.open_search(""),
                 KeyCode::Char('r') => {
                     self.refresh();
-                    self.message = Some("Daten neu geladen".into());
+                    self.message = Some("✓ data reloaded".into());
                     return;
                 }
                 KeyCode::Char('e') => {
@@ -507,7 +507,7 @@ impl<'a> App<'a> {
         self.area.set(area);
         let theme = self.theme;
         if area.width < MIN_W || area.height < MIN_H {
-            let msg = format!("Fenster zu klein: mindestens {MIN_W}×{MIN_H}, jetzt {}×{}", area.width, area.height);
+            let msg = format!("Window too small: need at least {MIN_W}×{MIN_H}, now {}×{}", area.width, area.height);
             let lines = crate::text::wrap(&[(msg, theme.title())], area.width.max(1) as usize, 0, 0);
             for (i, l) in lines.iter().enumerate().take(area.height as usize) {
                 crate::text::put_spans(buf, area.x, area.y + i as u16, l, area.width as usize);
@@ -517,24 +517,35 @@ impl<'a> App<'a> {
         let g = theme.glyphs();
         // Zeile 0: Reiter; Zeile 1: Kernaussage
         let mut x = area.x + 1;
-        x = put(buf, x, area.y, "Wissensbank", 11, theme.title());
+        x = put(buf, x, area.y, "wb", 2, theme.title());
         x += 2;
         let active = match self.view {
             View::Reader => View::Search,
             v => v,
         };
         for (i, (v, label)) in [
-            (View::Overview, "Übersicht"),
-            (View::Project, "Projekt"),
-            (View::Search, "Suche"),
+            (View::Overview, "Overview"),
+            (View::Project, "Project"),
+            (View::Search, "Search"),
             (View::Graph, "Graph"),
         ]
         .iter()
         .enumerate()
         {
+            // aktiv: Ziffer hellgrün, Name weiß, fett und unterstrichen; inaktiv: Ziffer weiß, Name gedämpft.
+            // Ohne Farbe bleibt der ganze Reiter invertiert.
             let text = format!(" {} {} ", i + 1, label);
-            let style = if *v == active { theme.tab_active() } else { theme.dim() };
-            x = put(buf, x, area.y, &text, text.chars().count(), style);
+            let on = *v == active;
+            if theme.color {
+                let digit = if on { theme.tab_digit_active() } else { theme.tab_digit() };
+                let name = if on { theme.tab_active() } else { theme.dim() };
+                put(buf, x + 1, area.y, &(i + 1).to_string(), 1, digit);
+                put(buf, x + 3, area.y, label, width(label), name);
+                x += text.chars().count() as u16;
+            } else {
+                let style = if on { theme.tab_active() } else { theme.dim() };
+                x = put(buf, x, area.y, &text, text.chars().count(), style);
+            }
             x += 1;
         }
         let label = self.src.label();
@@ -562,10 +573,10 @@ impl<'a> App<'a> {
 
         let foot = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
         if let Some(m) = &self.message {
-            put(buf, foot.x + 1, foot.y, m, foot.width as usize - 2, theme.key());
+            put(buf, foot.x + 1, foot.y, m, foot.width as usize - 2, theme.success());
         } else {
             // Beim Tippen (Suche) wirken `?` und `q` als Zeichen: dort gelten F5 und Strg-C
-            let tail: [(&str, &str); 2] = if self.view == View::Search { [("F5", "Hilfe"), ("Strg-C", "Ende")] } else { [("?", "Hilfe"), ("q", "Ende")] };
+            let tail: [(&str, &str); 2] = if self.view == View::Search { [("F5", "help"), ("Ctrl-C", "quit")] } else { [("?", "help"), ("q", "quit")] };
             ui::footer(buf, foot, &self.hints(), &tail, &theme);
         }
         if self.help {
@@ -576,14 +587,7 @@ impl<'a> App<'a> {
     /// „3/24“ rechts neben der Kernaussage, wenn eine Liste gescrollt werden kann.
     fn position_label(&self) -> Option<String> {
         match self.view {
-            View::Overview => {
-                let order = self.ov_order();
-                if order.is_empty() {
-                    return None;
-                }
-                let pos = self.ov_sel_pos(&order);
-                Some(format!("{}/{}", pos + 1, order.len()))
-            }
+            // die Übersicht zeigt die Position im Titel des Projektfeldes
             View::Project => {
                 let order = self.pm_order();
                 if order.is_empty() {
@@ -621,79 +625,79 @@ impl<'a> App<'a> {
         let typing = self.view == View::Search;
         let mut v: Vec<(&'static str, &'static str)> = Vec::new();
         if typing {
-            v.push(("F1–F4", "Übersicht · Projekt · Suche · Graph"));
-            v.push(("Text", "Suchbegriffe tippen (Umlaute und Groß/Klein egal)"));
-            v.push(("Rücktaste", "Zeichen löschen    Strg-U alles löschen"));
-            v.push(("↑ ↓", "Treffer wählen (auch Strg-N / Strg-P)"));
-            v.push(("PgUp PgDn", "blättern    Pos1/Ende Anfang/Ende"));
-            v.push(("Tab", "Typfilter weiter    Umschalt-Tab zurück"));
-            v.push(("Enter", "Treffer im Leser öffnen"));
-            v.push(("Esc", "Eingabe leeren, bei leerer Eingabe zurück"));
-            v.push(("F5", "diese Hilfe"));
-            v.push(("Strg-C", "beenden (`q` und `?` sind hier Zeichen)"));
+            v.push(("F1–F4", "Overview · Project · Search · Graph"));
+            v.push(("Text", "type search terms (umlauts and case don't matter)"));
+            v.push(("Backspace", "delete a character    Ctrl-U clear all"));
+            v.push(("↑ ↓", "select hit (also Ctrl-N / Ctrl-P)"));
+            v.push(("PgUp PgDn", "page    Home/End first/last"));
+            v.push(("Tab", "next type filter    Shift-Tab previous"));
+            v.push(("Enter", "open hit in the reader"));
+            v.push(("Esc", "clear input, go back when empty"));
+            v.push(("F5", "this help"));
+            v.push(("Ctrl-C", "quit (`q` and `?` are characters here)"));
             return v;
         }
-        v.push(("1 2 3 4", "Übersicht · Projekt · Suche · Graph (auch F1–F4)"));
-        v.push(("/", "Suche öffnen"));
+        v.push(("1 2 3 4", "Overview · Project · Search · Graph (also F1–F4)"));
+        v.push(("/", "open search"));
         match self.view {
             View::Overview => {
-                v.push(("↑ ↓ j k", "wählen    PgUp/PgDn blättern    Pos1/Ende Anfang/Ende"));
-                v.push(("Enter", "Projekt öffnen"));
-                v.push(("s", "Sortierung wechseln (Aktivität, Größe, Alter, Name, Befunde)"));
-                v.push(("S", "Sortierung umkehren"));
-                v.push(("f", "nur Projekte mit Änderung in den letzten 30 Tagen ein/aus („aktiv“ im Kopfsatz heißt dagegen status: active)"));
-                v.push(("g", "Graph des Projekts"));
-                v.push(("e", "Übersichtsnotiz im Editor öffnen ($VISUAL, $EDITOR)"));
+                v.push(("↑ ↓ j k", "select    PgUp/PgDn page    Home/End first/last"));
+                v.push(("Enter", "open project"));
+                v.push(("s", "change sort (activity, size, age, name, findings)"));
+                v.push(("S", "reverse sort"));
+                v.push(("f", "only projects changed in the last 30 days on/off (\"active\" in the summary means status: active)"));
+                v.push(("g", "project graph"));
+                v.push(("e", "open overview note in editor ($VISUAL, $EDITOR)"));
             }
             View::Project => {
-                v.push(("↑ ↓ j k", "wählen    PgUp/PgDn blättern    Pos1/Ende Anfang/Ende"));
-                v.push(("Enter", "Notiz lesen"));
-                v.push(("s", "Sortierung wechseln (Alter, Größe, Name, Befunde)"));
-                v.push(("g", "Graph der Notiz"));
-                v.push(("Tab", "nächstes Projekt    Umschalt-Tab voriges"));
-                v.push(("Esc", "zurück (Verlauf)"));
-                v.push(("e", "Notiz im Editor öffnen ($VISUAL, $EDITOR)"));
+                v.push(("↑ ↓ j k", "select    PgUp/PgDn page    Home/End first/last"));
+                v.push(("Enter", "read note"));
+                v.push(("s", "change sort (age, size, name, findings)"));
+                v.push(("g", "note graph"));
+                v.push(("Tab", "next project    Shift-Tab previous"));
+                v.push(("Esc", "back (history)"));
+                v.push(("e", "open note in editor ($VISUAL, $EDITOR)"));
             }
             View::Reader if self.rd.focus_links => {
-                v.push(("↑ ↓ j k", "Link wählen"));
-                v.push(("Enter", "Link folgen"));
-                v.push(("Tab Esc", "zurück zum Text"));
-                v.push(("e", "Notiz im Editor öffnen ($VISUAL, $EDITOR)"));
+                v.push(("↑ ↓ j k", "select link"));
+                v.push(("Enter", "follow link"));
+                v.push(("Tab Esc", "back to the text"));
+                v.push(("e", "open note in editor ($VISUAL, $EDITOR)"));
             }
             View::Reader => {
-                v.push(("↑ ↓ j k", "zeilenweise    Leertaste/PgDn Seite    PgUp zurück    Pos1/Ende"));
-                v.push(("] [", "nächster / voriger Abschnitt"));
-                v.push(("Tab l", "Links der Notiz wählen"));
-                v.push(("g", "Graph der Notiz"));
-                v.push(("Esc", "zurück (Verlauf)"));
-                v.push(("e", "Notiz im Editor öffnen ($VISUAL, $EDITOR)"));
+                v.push(("↑ ↓ j k", "line by line    Space/PgDn page    PgUp back    Home/End"));
+                v.push(("] [", "next / previous section"));
+                v.push(("Tab l", "select the note's links"));
+                v.push(("g", "note graph"));
+                v.push(("Esc", "back (history)"));
+                v.push(("e", "open note in editor ($VISUAL, $EDITOR)"));
             }
             View::Graph => {
-                v.push(("← ↑ ↓ → h j k l", "Knoten wählen"));
-                v.push(("Enter", "gewählten Knoten zum Fokus machen"));
-                v.push(("o", "gewählten Knoten lesen bzw. Projekt öffnen"));
-                v.push(("d", "Tiefe 1 / 2"));
-                v.push(("p", "Notizen- / Projektebene"));
+                v.push(("← ↑ ↓ → h j k l", "select node"));
+                v.push(("Enter", "focus the selected node"));
+                v.push(("o", "read the selected node or open the project"));
+                v.push(("d", "depth 1 / 2"));
+                v.push(("p", "note / project level"));
                 if self.gr.level == Level::Projects {
-                    v.push(("Tab", "nächstes Projekt    Umschalt-Tab voriges"));
+                    v.push(("Tab", "next project    Shift-Tab previous"));
                 }
-                v.push(("Esc", "zurück (Verlauf)"));
-                v.push(("e", "Notiz im Editor öffnen ($VISUAL, $EDITOR)"));
+                v.push(("Esc", "back (history)"));
+                v.push(("e", "open note in editor ($VISUAL, $EDITOR)"));
             }
             View::Search => {}
         }
-        v.push(("r", "Daten neu laden (Index angleichen)"));
-        v.push(("?", "diese Hilfe    F5 auch"));
-        v.push(("q", "beenden    Strg-C auch"));
+        v.push(("r", "reload data (sync the index)"));
+        v.push(("?", "this help    also F5"));
+        v.push(("q", "quit    also Ctrl-C"));
         v
     }
 
     /// Geometrie der Hilfe: Rahmen und Zahl der sichtbaren Textzeilen.
     fn help_box(&self, area: Rect) -> (Rect, usize) {
         let w = (area.width.saturating_sub(6)).min(86);
-        let h = (self.help_lines().len() as u16 + 4).min(area.height);
+        let h = (self.help_lines().len() as u16 + 2).min(area.height);
         let r = Rect::new(area.x + (area.width.saturating_sub(w)) / 2, area.y + (area.height.saturating_sub(h)) / 2, w, h);
-        (r, (h as usize).saturating_sub(3))
+        (r, (h as usize).saturating_sub(2))
     }
 
     fn help_rows(&self) -> usize {
@@ -717,19 +721,20 @@ impl<'a> App<'a> {
             }
         }
         crate::text::fill(buf, r, self.theme.selected().remove_modifier(ratatui::style::Modifier::BOLD));
-        put(buf, r.x + 2, r.y + 1, "Tasten", 6, theme.title());
+        ui::panel(buf, r, &theme, true);
+        put(buf, r.x + 2, r.y, " Keys ", 6, theme.panel_title());
         let max = lines.len().saturating_sub(rows);
         let sc = self.help_scroll.get().min(max);
         if max > 0 {
-            let note = format!("{}–{} von {}  ↑↓ blättern", sc + 1, sc + rows, lines.len());
+            let note = format!(" {}–{} of {}  ↑↓ scroll ", sc + 1, sc + rows, lines.len());
             let note = if theme.ascii { crate::text::asciify(&note) } else { note };
             let nw = width(&note);
             if (r.width as usize) > nw + 12 {
-                put(buf, r.x + r.width - nw as u16 - 2, r.y + 1, &note, nw, theme.dim());
+                put(buf, r.x + r.width - nw as u16 - 2, r.y, &note, nw, theme.dim());
             }
         }
         for (i, (k, d)) in lines.iter().skip(sc).take(rows).enumerate() {
-            let y = r.y + 2 + i as u16;
+            let y = r.y + 1 + i as u16;
             put(buf, r.x + 2, y, k, 15, theme.key());
             put(buf, r.x + 18, y, d, (r.width as usize).saturating_sub(20), theme.text());
         }

@@ -156,16 +156,33 @@ fn named(c: Color) -> Option<(u8, u8, u8)> {
         Color::LightBlue => (59, 142, 234),
         Color::LightMagenta => (214, 112, 214),
         Color::LightCyan => (41, 184, 219),
-        Color::Indexed(i) => {
-            let v = (i as u32 * 10 % 256) as u8;
-            (v, v, v)
-        }
+        Color::Indexed(i) => xterm256(i),
         Color::Reset => return None,
     })
 }
 
-const HTML_FG: (u8, u8, u8) = (214, 219, 227);
-const HTML_BG: (u8, u8, u8) = (18, 22, 29);
+/// RGB einer xterm-256-Farbe (16 Grundfarben grob, Würfel 16..=231, Graustufen 232..=255).
+fn xterm256(i: u8) -> (u8, u8, u8) {
+    const LV: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    match i {
+        0..=15 => {
+            let v = if i >= 8 { 255 } else { 205 };
+            let b = |bit: u8| if i & bit != 0 { v } else { 0 };
+            (b(1), b(2), b(4))
+        }
+        16..=231 => {
+            let n = i - 16;
+            (LV[(n / 36) as usize], LV[(n / 6 % 6) as usize], LV[(n % 6) as usize])
+        }
+        _ => {
+            let v = 8 + (i - 232) * 10;
+            (v, v, v)
+        }
+    }
+}
+
+const HTML_FG: (u8, u8, u8) = (255, 255, 255);
+const HTML_BG: (u8, u8, u8) = (11, 11, 12);
 
 fn esc(s: &str, out: &mut String) {
     for ch in s.chars() {
@@ -184,7 +201,7 @@ pub fn to_html(buf: &Buffer, title: &str) -> String {
     let mut out = String::new();
     let _ = write!(
         out,
-        "<!doctype html>\n<html lang=\"de\"><head><meta charset=\"utf-8\"><title>{}</title>\n<style>\nbody{{margin:0;padding:18px;background:#0b0e13;color:#{:02x}{:02x}{:02x}}}\n.cap{{font:12px/1.4 \"Segoe UI\",sans-serif;color:#8a93a3;margin:0 0 8px 2px}}\npre{{display:inline-block;margin:0;padding:10px 12px;background:#{:02x}{:02x}{:02x};border-radius:6px;font:14px/1.22 \"Cascadia Mono\",\"Cascadia Code\",Consolas,\"DejaVu Sans Mono\",monospace;font-variant-ligatures:none;tab-size:4}}\n</style></head><body>\n<p class=\"cap\">{} · {}×{}</p>\n<pre>",
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>{}</title>\n<style>\nbody{{margin:0;padding:18px;background:#1a1a1c;color:#{:02x}{:02x}{:02x}}}\n.cap{{font:12px/1.4 \"Segoe UI\",sans-serif;color:#8a8a8c;margin:0 0 8px 2px}}\npre{{display:inline-block;margin:0;padding:10px 12px;background:#{:02x}{:02x}{:02x};border-radius:6px;font:14px/1.22 \"Cascadia Mono\",\"Cascadia Code\",Consolas,\"DejaVu Sans Mono\",monospace;font-variant-ligatures:none;tab-size:4}}\n</style></head><body>\n<p class=\"cap\">{} · {}×{}</p>\n<pre>",
         title, HTML_FG.0, HTML_FG.1, HTML_FG.2, HTML_BG.0, HTML_BG.1, HTML_BG.2, title, a.width, a.height
     );
     for y in a.y..a.y + a.height {

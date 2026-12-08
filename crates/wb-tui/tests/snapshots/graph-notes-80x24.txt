@@ -1,8 +1,8 @@
- Wissensbank   1 Übersicht   2 Projekt   3 Suche   4 Graph              fixture
- Segelboot-Restaurierung Übersicht · 0 eingehend · 52 ausgehend
- Ebene Notizen · Tiefe 1 · d Tiefe · p Ebene
+ wb   1 Overview   2 Project   3 Search   4 Graph                       fixture
+ Segelboot-Restaurierung Übersicht · 0 incoming · 52 outgoing
+ level notes · depth 1 · d depth · p level
 
- Fokus                                    Ausgehend
+ Focus                                    Outgoing
                                        ┌─ ● Aufbau Grundlagen
                                        ├─ ● Aufbau im Detail
                                        ├─ ● Verbrauch Stand
@@ -20,5 +20,5 @@
                                        ├─ ● Budget Stand
                                        ├─ ● Checkliste Version 2
                                        └─ ● Fehlerprotokoll Plan
-                                          … +35 weitere
- ←↑↓→ wählen  o lesen  d Tiefe  p Notizen/Projekte  Esc zurück  ? Hilfe  q Ende
+                                          … +35 more
+ ←↑↓→ select  o read  d depth  p notes/projects  Esc back  ? help  q quit

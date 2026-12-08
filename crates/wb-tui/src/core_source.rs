@@ -232,7 +232,7 @@ impl DataSource for CoreSource<'_> {
     fn label(&self) -> String {
         let name = self.vault.root().file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "vault".into());
         if self.vault.is_read_only() {
-            format!("{name} (nur lesen)")
+            format!("{name} · read-only")
         } else {
             name
         }

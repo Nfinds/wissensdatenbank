@@ -25,10 +25,10 @@ fn reader_link_counter_never_sits_over_text() {
             let t = text_of(&app, w, h);
             let lines: Vec<&str> = t.lines().collect();
             for (i, l) in lines.iter().enumerate() {
-                if let Some(at) = l.find("Tab: Links (") {
+                if let Some(at) = l.find("Tab: links (") {
                     seen += 1;
                     assert!(l[..at].trim().is_empty(), "{w}x{h}: Zähler steht hinter Text: {l:?}");
-                    assert!(l.contains(" ein)"), "{w}x{h}: Zähler abgeschnitten: {l:?}");
+                    assert!(l.contains(" in)"), "{w}x{h}: Zähler abgeschnitten: {l:?}");
                     // Zeile über dem Zähler: endet nicht mit einem Textstück ohne Lücke zum Zähler
                     assert!(i > 0);
                 }
@@ -38,7 +38,7 @@ fn reader_link_counter_never_sits_over_text() {
     assert!(seen > 0, "Zähler nie gesehen");
     // der Text selbst verliert nichts: dieselben Wörter wie bei großer Höhe, soweit sichtbar
     let t = text_of(&app, 80, 24);
-    assert!(!t.contains("alleTab"), "{t}");
+    assert!(!t.contains("allTab"), "{t}");
 }
 
 // ---- §18.2 Editorstart ----
@@ -120,12 +120,12 @@ fn legend_is_shown_from_60_columns_and_explains_the_plus() {
     let app = App::new(&src, Theme::mono());
     for w in [60u16, 62, 65] {
         let t = text_of(&app, w, 30);
-        assert!(t.contains("V veraltet") || t.contains("V veraltet"), "{w} Spalten ohne Legende:\n{t}");
-        assert!(t.contains("Waise"), "{w}: {t}");
+        assert!(t.contains("S stale") || t.contains("S stale"), "{w} Spalten ohne Legende:\n{t}");
+        assert!(t.contains("orphan"), "{w}: {t}");
     }
     // breit: Legende neben der Heatmap nennt das „+“
     let t = text_of(&app, 130, 30);
-    assert!(t.contains("+ = 10 und mehr"), "{t}");
+    assert!(t.contains("+ = 10 or more"), "{t}");
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn reader_header_has_no_vor_heute() {
     app.press("Enter");
     app.press("Enter");
     let head = text_of(&app, 160, 30).lines().nth(1).unwrap().to_string();
-    assert!(!head.contains("vor heute"), "{head}");
+    assert!(!head.contains("today ago"), "{head}");
 }
 
 #[test]

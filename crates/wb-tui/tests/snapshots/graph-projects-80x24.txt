@@ -1,24 +1,24 @@
- Wissensbank   1 Übersicht   2 Projekt   3 Suche   4 Graph              fixture
- 20 von 24 Projekten sind verbunden · Segelboot-Restaurierung hat 17 Nachbarn
- Ebene Projekte · Tiefe 2 · d Tiefe · p Ebene
+ wb   1 Overview   2 Project   3 Search   4 Graph                       fixture
+ 20 of 24 projects are connected · Segelboot-Restaurierung has 17 neighbours
+ level projects · depth 2 · d depth · p level
 
- Fokus                      Verbunden                  Verbunden ·2
-                         ┌─ ● Heimkino-Netzw… 10Q ──┬─ ◕ Kaffeeroesterei 2Q
+ Focus                      Connected                  Connected ·2
+                         ┌─ ● Heimkino-Netzw… 10S ──┬─ ◕ Kaffeeroesterei 2S
                          │                          └─ ◐ Orgelbau-Notizen
                          │
-                         ├─ ● Gartenplaner 8Q +7  ──┬─ ◐ Sternkarten-Atlas
-                         │                          └─ ◕ Sauerteig-Labor 2Q
+                         ├─ ● Gartenplaner 8S +7  ──┬─ ◐ Sternkarten-Atlas
+                         │                          └─ ◕ Sauerteig-Labor 2S
                          │
- ● Segelboot-Restauri… ──┼─ ◐ Kleinstadt-Chro… +5 ──┬─ ○ Pilz-Zucht 2Q
+ ● Segelboot-Restauri… ──┼─ ◐ Kleinstadt-Chro… +5 ──┬─ ○ Pilz-Zucht 2S
                          │                          └─ ◐ Vogelbeobachtung
                          │
-                         ├─ ○ Familienrezepte 4Q  ──┬─ ● Balkonbewaesserung
-                         │                          └─ ◕ Reisekasse 1Q
+                         ├─ ○ Familienrezepte 4S  ──┬─ ● Balkonbewaesserung
+                         │                          └─ ◕ Reisekasse 1S
                          │
-                         └─ ◕ Modellbahn 4Q       ──┬─ ○ Steuerkram 1Q
-                                                    └─ ○ Umzugsliste 1Q
-                            … +12 weitere
+                         └─ ◕ Modellbahn 4S       ──┬─ ○ Steuerkram 1S
+                                                    └─ ○ Umzugsliste 1S
+                            … +12 more
 
- Ohne Verbindung (4): Fahrrad-Werkstatt, Lesezirkel, Loetstation,
- Podcast-Schnitt
- ←↑↓→ wählen  Tab nächstes  o lesen  d Tiefe  ? Hilfe  q Ende
+ Unconnected (4): Fahrrad-Werkstatt, Lesezirkel, Loetstation, Podcast-Schnitt
+
+ ←↑↓→ select  Tab next  o read  d depth  p notes/projects  ? help  q quit
