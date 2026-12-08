@@ -1,136 +1,98 @@
-<p align="center"><img src="docs/img/hero.png" alt="A human forgets. Your AI never does. wb, elephant memory for coding agents."></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/img/hero-light.png">
+    <img src="docs/img/hero-dark.png" alt="wb, memory for coding agents: one section, not the whole file. 46 % fewer tokens, 28 of 28 answers found.">
+  </picture>
+</p>
 
-# wb
+<p align="center">
+  <a href="https://github.com/Nfinds/wissensdatenbank/actions/workflows/ci.yml"><img src="https://github.com/Nfinds/wissensdatenbank/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/tested_on-Windows_%C2%B7_Linux-0B0B0C" alt="Tested on Windows and Linux">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0B0B0C" alt="MIT license"></a>
+</p>
 
-**Memory for coding agents, kept in plain Markdown.**
+**wb** is memory for coding agents: a folder of Markdown notes and one small binary that finds the
+section answering the question, with its price in tokens.
 
-Your agent solves a problem today and has forgotten it tomorrow. `wb` gives it a knowledge base
-it can search before every task and write to after: notes in a folder you own, and a small
-command line tool that finds the one section that answers the question.
-
-It runs locally, in one binary, with no server and no account. Works with Claude Code, Codex and
-any agent that can run a shell command.
-
-<p align="center"><img src="docs/img/cli-search.png" width="880" alt="An agent runs wb search and gets three hits, each with an address, a line range and a token price. wb read then returns only the section it asked for."></p>
-
-Every hit is a section, not a file. It comes with an address the agent can read next and a price
-in tokens, so the agent knows what a lookup costs before it pays for it.
-
-> [!NOTE]
-> The commands, flags and JSON output are language-neutral. The help texts and messages of the
-> tool are currently in German. An English interface is a welcome contribution.
-
-## Finds more, costs less
-
-Agents usually look things up with glob, grep and "read the whole file". We measured that against
-`wb` on a real vault of over 1,000 notes, with 28 questions an agent would ask before a task. These
-questions were held back during development and run separately.
-
-| Method | Answer in the top 3 | Right at the top | Tokens until the answer |
-|---|---:|---:|---:|
-| **`wb search` + `wb read`** | **28 of 28** | **24** | **1,016** |
-| `ripgrep`, files ranked by matched terms | 26 of 28 | 17 | 1,896 |
-| Glob, grep, read whole files | 7 of 28 | 7 | 2,737 |
-
-Speed is on par with `ripgrep`: 20 to 40 ms per call, including the start of the process.
-`ripgrep` is just as good when you already know the project name or a rare identifier.
-The gain is in everything else, and in the tokens: about 45 % fewer until the answer.
+- **One section, priced.** Every hit says `~30t`; `--budget` is a hard cap.
+- **No server, no account.** Any agent that can run a shell command can use it.
+- **Plain files.** Edit, sync and version your notes like any Markdown.
 
 ## Get started
 
-You need [Rust](https://rustup.rs) 1.91 or newer.
-
 ```bash
-git clone https://github.com/Nfinds/wissensdatenbank
-cd wissensdatenbank
-cargo install --path crates/wb-cli
+git clone https://github.com/Nfinds/wissensdatenbank && cd wissensdatenbank
+cargo install --path crates/wb-cli            # Rust 1.91 or newer
+cp -a examples/vault ~/notes && cd ~/notes && wb sync --init
+wb context Example                            # where your agent starts
 ```
 
-Create a vault from the empty template and build its index:
+Then paste [`examples/AGENT-RULES.md`](examples/AGENT-RULES.md) into your agent's `CLAUDE.md` or
+`AGENTS.md`. Tested on Windows and Linux; messages are in German for now.
 
-```bash
-cp -a examples/vault ~/notes
-cd ~/notes
-wb sync --init
-```
+## Finds more, costs less
 
-Then try it:
+| Tokens until the answer | |
+|---|---:|
+| **`wb search` + `wb read`** | **1,016** |
+| `ripgrep`, files ranked by matched terms | 1,896 |
+| Glob, grep, read whole files | 2,737 |
 
-```bash
-wb context                             # list your projects
-wb context Example                     # status, open points, topics, latest journal lines
-wb search backup restore               # hits by section, with token prices
-wb read "Projects/Example/Backup#Restore"
-```
+28 questions on a vault of over 1,000 notes, held back during development. `wb` had the answer in
+its top 3 for all 28 (ripgrep 26, glob and grep 7).
 
-`wb` finds your vault through `--vault`, the environment variable `WB_VAULT`, a
-[config file](examples/config.toml), or the nearest folder with a `.wb/` index above the current
-directory.
-
-## One call briefs your agent
-
-<p align="center"><img src="docs/img/cli-context.png" width="760" alt="wb context for one project: status, open points, every topic with a one-line summary, age and token price, and the latest journal lines"></p>
-
-`wb context` is where an agent starts. One call returns the status of the project, what is still
-open, every topic with a one-line summary, and the last changes. From there it reads only what it
-needs.
-
-To teach your agent the routine, paste [`examples/AGENT-RULES.md`](examples/AGENT-RULES.md) into
-its instruction file (`CLAUDE.md`, `AGENTS.md`). The output format, budgets and exit codes are in
-[`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md).
-
-## Commands
+<details>
+<summary><b>Commands</b></summary>
 
 | Command | What it does |
 |---|---|
 | `wb context` | Entry point: one project at a glance, or the list of all projects |
-| `wb search` | Search by section, in German and English, tolerant of typos, umlauts and compounds. Hides `superseded` by default (`--all` for history) and tags aging hits |
+| `wb search` | Search by section, in German and English, tolerant of typos, umlauts and compounds. Hides `superseded` notes (`--all` for history) and tags aging hits |
 | `wb read` | Read one note, one section or a line range, never more than the budget |
 | `wb new` | Create a note with valid frontmatter and link it in the project overview. Never overwrites |
-| `wb log` | Append one line to the journal, safe with several agents at once (selectively commits note + journal when the vault is a Git repo) |
+| `wb log` | Append one line to the journal, safe with several agents at once (commits note and journal when the vault is a Git repo) |
 | `wb mv` | Rename or move a note and rewrite every link that points to it |
-| `wb flag` | Mark-only lifecycle flag: `--stale`, `--superseded`, or `--clear` without rewriting the note mid-task |
-| `wb check` | Find dead links, broken frontmatter, stale active notes (uses today's date by default), flagged notes, orphaned or oversized notes and suspected secrets |
+| `wb flag` | Mark a note `--stale` or `--superseded` (or `--clear`) without rewriting it mid-task |
+| `wb check` | Find dead links, broken frontmatter, stale or flagged notes, orphans, oversized notes and suspected secrets |
 | `wb sync` | Bring the index up to date. Runs by itself before every read |
 | `wb ui`, `wb stats` | The terminal views for people |
 
 Every read command takes `--budget <tokens>` as a hard limit. Whatever is cut off is named by a
 `more:` line with the exact command that continues. `--json` gives the same fields for parsers.
+`wb` finds your vault through `--vault`, `WB_VAULT`, a [config file](examples/config.toml), or the
+nearest folder with a `.wb/` index. Output format, budgets and exit codes:
+[`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md).
 
-## Keeping your vault clean
+</details>
 
-Agent vaults rot when temporary status notes and timeless decisions mix together. `wb` ships with
-built-in hygiene defaults and an optional agent skill:
-
-- **No stale noise in search:** `wb search` excludes `status: superseded` by default (`--all` to
-  include history) and highlights older hits directly on the result line.
-- **Mark-only mid-task:** When an agent hits an outdated fact, it runs
-  `wb flag "<note>" --stale --reason "<why>"` instead of derailing the task. `wb check` surfaces
-  flagged notes as warnings.
-- **Included hygiene skill & script:** Copy [`skills/wb-hygiene/SKILL.md`](skills/wb-hygiene/SKILL.md)
-  into your agent's skills folder (Antigravity, Claude Code, Codex) and use
-  [`scripts/wb-hygiene.ps1`](scripts/wb-hygiene.ps1) for read-only audits, one-time backlog
-  resets (`-Mode Bankruptcy`), and idle-guarded auto-hygiene (`-Mode AutoHygiene`).
-
-## A terminal UI for you
+<details>
+<summary><b>Terminal UI</b></summary>
 
 `wb ui` shows where your knowledge lives, what is active and what is going stale. Keyboard only.
 
 <p align="center"><img src="docs/img/ui-overview.png" width="880" alt="Overview: five projects with twelve weeks of activity, size, age and open points, and a heatmap of 26 weeks"></p>
-
 <p align="center">
-  <img src="docs/img/ui-search.png" width="49%" alt="Search with a live preview and highlighted hits">
-  <img src="docs/img/ui-reader.png" width="49%" alt="Reader with an outline, token prices per section and numbered links">
+  <img src="docs/img/ui-search.png" width="49%" alt="Search with a live preview and token prices">
+  <img src="docs/img/ui-reader.png" width="49%" alt="Reader with an outline and token prices per section">
 </p>
 
-Above the overview of all projects, below the search with live preview and the reader. A fourth
-view maps one project and the links between its notes. The screenshots show
+A fourth view maps one project and the links between its notes. The screenshots show
 [`docs/demo-vault`](docs/demo-vault), a vault with invented projects.
 
-## Your notes stay plain files
+</details>
 
-A vault is a folder of Markdown. Edit it with any editor, sync it with any tool, put it in Git.
-The index in `.wb/` is derived: delete it and `wb sync --full` builds it again.
+<details>
+<summary><b>Why not grep, one big CLAUDE.md or a memory server?</b></summary>
+
+grep finds the right file, then the agent pays for all of it: 154 tokens for a 29-token answer in
+the demo vault. One big `CLAUDE.md` is loaded on every turn and grows until nobody reads it. A
+memory server is a process to run, often with a vector database or an account. `wb` returns one
+section, needs none of that, and `ripgrep` stays just as good when you already know a rare name.
+
+</details>
+
+<details>
+<summary><b>Vault layout and hygiene</b></summary>
 
 ```
 Projects/<Project>/00 Overview.md   the map: status, open points, list of topics
@@ -139,83 +101,33 @@ Sources/Web/<Source>.md             web sources
 Journal/YYYY-MM.md                  one line per change
 ```
 
-Each note starts with three lines of frontmatter:
+Each note starts with `type` (overview, topic, source), `status` (active, paused, done,
+superseded) and `checked_on`. The headings `Status`, `Open`, `Decisions`, `Dead ends`, `Tests`
+and `Sources` are recognised in English and German. The index in `.wb/` is derived: delete it and
+`wb sync --full` builds it again.
 
-```yaml
----
-type: topic            # overview | topic | source
-status: active         # active | paused | done | superseded
-checked_on: 2026-01-31
----
-```
-
-`wb` reads the headings to know what a section is about. `Status`, `Open`, `Decisions`,
-`Dead ends`, `Tests` and `Sources` are recognised, in English and in German.
-
-## Under the hood
-
-<details>
-<summary><b>Design decisions</b></summary>
-
-- **Files are the truth, the index is derived.** Nothing lives only in the database.
-- **SQLite FTS5**, bundled, with WAL: one store for full text, trigrams, links and the journal.
-  Several processes can read and write at once.
-- **Stemming and folding happen in Rust before FTS5** (Snowball for German and English, lower
-  case, no diacritics, `ß` to `ss`), so `Größe`, `groesse` and `Grosse` match each other.
-- **A passage is a section**, from one heading to the next. Snippets are cut at sentence ends.
-- **The same state gives byte-identical output.** Timings appear only with `--timing`, on stderr.
-- **Writes never leave half a state.** `wb new` creates exclusively, `wb log` appends under a
-  lock, and `wb mv` finishes an interrupted run on the next start.
-
-Rejected along the way: tantivy (heavy, one writer, would need a second store for links), an
-index held in memory (no transactions), a custom FTS5 tokenizer (unsafe FFI), and lines as
-passages (too short, too many hits per note).
+To keep a vault from rotting, agents mark outdated facts with `wb flag` instead of rewriting
+mid-task, and `wb check` lists them. An optional agent skill and script live in
+[`skills/wb-hygiene`](skills/wb-hygiene/SKILL.md) and [`scripts/wb-hygiene.ps1`](scripts/wb-hygiene.ps1).
 
 </details>
 
 <details>
-<summary><b>Limits</b></summary>
+<summary><b>Design decisions and limits</b></summary>
 
-- `wb` matches words, not meaning. A question that shares no word, stem or part of a word with a
-  note will not find it.
-- A change that keeps the file size and resets the modification time goes unnoticed until
-  `wb sync --full`.
-- Copy a vault with its timestamps (`cp -a`, `robocopy /COPY:DAT`). Otherwise notes without
-  `checked_on` look as if they changed today.
-- Code is recognised in fenced blocks and backticks only. Indented code counts as text.
-- `wb new` writes German section headings (`Stand`, `Offen`). Rename them freely.
-- Developed and tested on Windows. On Linux and macOS the local time is currently taken as UTC,
-  so journal dates can be a day off around midnight, and paths are compared without regard to
-  case.
+- Files are the truth, the index is derived. SQLite FTS5 with WAL holds full text, trigrams,
+  links and the journal; several processes can read and write at once.
+- Stemming and folding happen in Rust before FTS5 (Snowball for German and English, no
+  diacritics, `ß` to `ss`). A passage is a section, from one heading to the next.
+- The same state gives byte-identical output. Writes never leave half a state.
+- `wb` matches words, not meaning. Code is recognised in fenced blocks and backticks only.
+- Copy a vault with its timestamps (`cp -a`, `robocopy /COPY:DAT`).
+- On Linux and macOS the local time is taken as UTC, so journal dates can be a day off around
+  midnight. macOS is not in CI.
 
-</details>
-
-<details>
-<summary><b>What is in this repository</b></summary>
-
-| Path | Content |
-|---|---|
-| `crates/wb-core` | Model, parsers, index, sync, search, checks and the write path |
-| `crates/wb-cli` | The `wb` binary |
-| `crates/wb-tui` | The terminal views behind `wb ui` and `wb stats` |
-| `examples/` | An empty vault to start from, a config file, rules to paste into your agent |
-| `docs/` | Specification, agent guide, the demo vault, and the scripts that build every image here |
-
-Build and test with `cargo test --workspace`. The images are rebuilt from source with
-`docs/screenshots.ps1`.
+Build and test with `cargo test --workspace`. Every image here is rebuilt from source with
+`docs/screenshots.ps1`; the mascot comes from `docs/brand/vectorize.py`.
 
 </details>
 
-## Kurz auf Deutsch
-
-`wb` ist ein Gedächtnis für Coding-Agenten: Notizen als Markdown in einem Ordner, dazu ein
-Kommandozeilenwerkzeug, das vor jeder Aufgabe den passenden Abschnitt findet und nach jeder
-Aufgabe das Ergebnis festhält. Alles läuft lokal, ohne Server und ohne Konto. Hilfetexte und
-Meldungen des Programms sind deutsch.
-
-## License
-
-MIT, see [LICENSE](LICENSE).
-
-<p align="center"><img src="docs/brand/elephant.svg" width="96" alt="The wb elephant"></p>
-<p align="center">Elephants never forget.</p>
+<p align="center"><img src="docs/brand/elephant.svg" width="72" alt="The wb elephant, holding up one page"><br>MIT</p>

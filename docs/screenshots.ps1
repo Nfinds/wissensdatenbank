@@ -1,4 +1,5 @@
-# Rebuilds every image in docs/img from source: demo vault, `wb ui` views, agent output, hero, mascot.
+# Rebuilds every image in docs/img from source: demo vault, `wb ui` views, agent output, hero (dark, light), mascot.
+# hero-dark.png (1280x640) is also the repository's social preview (Settings > General > Social preview).
 # Windows, needs Rust, Python 3 with Pillow and Google Chrome (used only as a headless renderer).
 #   powershell -ExecutionPolicy Bypass -File docs\screenshots.ps1
 $ErrorActionPreference = "Stop"
@@ -10,9 +11,9 @@ $chrome = "C:\Program Files\Google\Chrome\Application\chrome.exe"
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force $work, $img | Out-Null
 
-function Render-Page([string]$src, [string]$out, [int]$w, [int]$h, [string]$bg = "0B0B0CFF") {
+function Render-Page([string]$src, [string]$out, [int]$w, [int]$h, [string]$bg = "0B0B0CFF", [string]$query = "") {
     if (Test-Path $out) { Remove-Item $out }
-    $uri = ([Uri](Resolve-Path $src).Path).AbsoluteUri
+    $uri = ([Uri](Resolve-Path $src).Path).AbsoluteUri + $query
     $a = @("--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
         "--user-data-dir=`"$work\chrome`"", "--default-background-color=$bg", "--window-size=$w,$h",
         "--screenshot=`"$out`"", $uri)
@@ -50,6 +51,7 @@ foreach ($n in "cli-context", "cli-search") {
 }
 
 # 4. hero and mascot
-Render-Page (Join-Path $docs "hero\hero.html") "$img\hero.png" 1600 760
+Render-Page (Join-Path $docs "hero\hero.html") "$img\hero-dark.png" 1280 640
+Render-Page (Join-Path $docs "hero\hero.html") "$img\hero-light.png" 1280 640 "FFFFFFFF" "?light"
 Render-Page (Join-Path $docs "brand\elephant.svg") "$img\elephant-512.png" 512 512 "00000000"
 Get-ChildItem $img | ForEach-Object { "{0,-22} {1,6} KB" -f $_.Name, [int]($_.Length / 1KB) }
