@@ -33,6 +33,9 @@ pub mod palette {
 }
 use palette::*;
 
+/// Heatmap-Stufen 0..=4 im 256-Farben-Modus, alle verschieden (Linie, dunkles bis helles Smaragd).
+pub const HEAT_256: [u8; 5] = [237, 22, 23, 29, 42];
+
 /// Nächste xterm-256-Farbe (Würfel 16..=231 oder Graustufe 232..=255).
 pub fn to_indexed((r, g, b): (u8, u8, u8)) -> u8 {
     const LV: [i32; 6] = [0, 95, 135, 175, 215, 255];
@@ -244,6 +247,12 @@ impl Theme {
 
     /// Stufe 0..=4 der Heatmap (eine Smaragd-Rampe).
     pub fn heat(&self, level: u8) -> Style {
+        if self.color && !self.truecolor {
+            // Feste xterm-256-Stufen: die nächste Farbe würde LOW und MID auf denselben Index legen.
+            let i = HEAT_256[usize::from(level.min(4))];
+            let st = Style::default().fg(Color::Indexed(i));
+            return if level >= 4 { st.add_modifier(Modifier::BOLD) } else { st };
+        }
         match level {
             0 => self.c(LINE, Modifier::empty()),
             1 => self.c(HEAT_LOW, Modifier::empty()),
@@ -379,5 +388,26 @@ impl Glyphs {
             15 => '┼',
             _ => ' ',
         }
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    #[test]
+    fn heat_256_levels_are_distinct() {
+        let mut v = HEAT_256.to_vec();
+        v.dedup();
+        assert_eq!(v.len(), HEAT_256.len(), "{HEAT_256:?}");
+    }
+
+    #[test]
+    fn indexed_fallback_keeps_brand_colours_apart() {
+        assert_eq!(to_indexed(ACCENT), 29);
+        assert_eq!(to_indexed(ACCENT_HI), 42);
+        assert!((232..=255).contains(&to_indexed(MUTED)));
+        assert!((232..=255).contains(&to_indexed(LINE)));
+        assert_ne!(to_indexed(ACCENT), to_indexed(ACCENT_HI));
     }
 }

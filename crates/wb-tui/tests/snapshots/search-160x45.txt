@@ -1,7 +1,7 @@
  wb   1 Overview   2 Project   3 Search   4 Graph                                                                                                       fixture
  “probelauf lieferant” · 60+ hits in 18 projects
  ▸ probelauf lieferant▏                                                                                                                    all  topics  sources
-╭─ Search 2/60+ hits ──────────────────────────────────────────────────╮ ╭─ Lieferanten Notizen ───────────────────────────────────────────────────────────────╮
+╭─ Search 2 of 60+ hits ───────────────────────────────────────────────╮ ╭─ Lieferanten Notizen ───────────────────────────────────────────────────────────────╮
 │ 1 ◕ Probelauf Lehren 2                                           3w  │ │ Gartenplaner ▸ Lieferanten Notizen ▸ Sackgassen                                     │
 │     Segelboot-Restaurierung ▸ Entscheidungen mit Grund               │ │ L11–15 · ~140t · changed 2026-10-25 (2w)                                            │
 │ 2 ◕ Lieferanten Notizen                                          2w  │ │ ─────────────────────────────────────────────────────────────────────────────────── │

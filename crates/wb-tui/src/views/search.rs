@@ -174,7 +174,7 @@ impl App<'_> {
         let (head, sub) = if self.se.query.trim().is_empty() {
             ("Recent", format!(" {}/{n}", self.se.sel + 1))
         } else {
-            ("Search", format!(" {}/{n}{more} {}", self.se.sel + 1, if n == 1 { "hit" } else { "hits" }))
+            ("Search", format!(" {} of {n}{more} {}", self.se.sel + 1, if n == 1 { "hit" } else { "hits" }))
         };
         panel_title(buf, list_box, &[(head.to_string(), theme.panel_title()), (sub, theme.dim())]);
         let pi = panel(buf, prev_box, &theme, false);
