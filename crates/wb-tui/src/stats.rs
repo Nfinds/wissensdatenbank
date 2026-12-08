@@ -48,7 +48,7 @@ pub fn render_with(src: &dyn DataSource, width_cols: u16, theme: Theme, ansi: bo
     app.area.set(area);
     let mut buf = Buffer::empty(area);
     let g = theme.glyphs();
-    put(&mut buf, 1, 0, "Wissensbank", 11, theme.title());
+    put(&mut buf, 1, 0, "wb", 2, theme.title());
     let label = src.label();
     let lw = width(&label) as u16;
     if lw + 14 <= w {

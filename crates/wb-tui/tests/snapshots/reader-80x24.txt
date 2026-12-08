@@ -1,5 +1,5 @@
- Wissensbank   1 Übersicht   2 Projekt   3 Suche   4 Graph              fixture
- Segelboot-Restaurierung › Lagerung Notizen · Thema · ~665 T · geändert 2026-1…
+ wb   1 Overview   2 Project   3 Search   4 Graph                       fixture
+ Segelboot-Restaurierung › Lagerung Notizen · topic · ~665t · changed 2026-11-…
  Lagerung Notizen                                                              ▌
 
  Aktueller Stand
@@ -21,4 +21,4 @@
  ← Skizzen Version 2
  ← Zeitplan Messung
 
- ↑↓ Link wählen  Enter folgen  Tab zurück zum Text  Esc zurück  ? Hilfe  q Ende
+ ↑↓ select link  Enter follow  Tab back to text  Esc back  ? help  q quit

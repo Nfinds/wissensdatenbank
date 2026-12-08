@@ -61,7 +61,7 @@ def svg_badge(cs, lo, hi, optical, pts):
         scale *= 0.99
     d = "".join(smooth_path(c, scale, off) for c in cs)
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
-  <title id="t">wb mascot: an elephant, because elephants never forget</title>
+  <title id="t">wb mascot: an elephant holding up the one page it needs</title>
   <!-- NansiFinds brand: ink and white; the Software colour (Smaragd {RING}) only as the outer ring, 6 % of the diameter.
        Built by docs/brand/vectorize.py from docs/brand/elephant-source.jpg (Google Flow, Nano Banana 2.1). -->
   <circle cx="256" cy="256" r="256" fill="{INK}"/>

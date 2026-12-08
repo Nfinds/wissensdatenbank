@@ -107,7 +107,7 @@ pub fn sqrt_frac(v: u64, max: u64) -> f64 {
     }
 }
 
-/// `V G T W` als vier Zellen zu je einem Zeichen mit Leerzeichen dazwischen (7 Spalten).
+/// `S L D O` (stale, large, dead links, orphan) als vier Zellen zu je einem Zeichen mit Leerzeichen dazwischen (7 Spalten).
 pub fn finding_cells(f: &Findings, theme: &Theme) -> Spans {
     let g = theme.glyphs();
     let mut out: Spans = Vec::new();
@@ -125,7 +125,7 @@ pub fn finding_cells(f: &Findings, theme: &Theme) -> Spans {
     out
 }
 
-pub const FINDING_HEADER: &str = "V G T W";
+pub const FINDING_HEADER: &str = "S L D O";
 
 /// Fußzeile aus Tastenpaaren. `tail` (z. B. Hilfe, Ende) bleibt immer stehen.
 pub fn footer(buf: &mut Buffer, r: Rect, hints: &[(&str, &str)], tail: &[(&str, &str)], theme: &Theme) {
@@ -265,21 +265,62 @@ pub fn draw_heatmap(
 /// Unterschrift der Heatmap in der längsten Fassung, die in `max_w` Spalten passt; nie abgeschnitten.
 pub fn heat_caption(s: &HeatSummary, weeks: usize, theme: &Theme, max_w: usize) -> Spans {
     let peak = match s.peak_date {
-        Some(d) => format!("Spitze {} {} ({})", WEEKDAYS[d.weekday() as usize], d, s.peak),
-        None => "keine Aktivität".to_string(),
+        Some(d) => format!("peak {} {} ({})", WEEKDAYS[d.weekday() as usize], d, s.peak),
+        None => "no activity".to_string(),
     };
     let variants = [
-        format!("{} Wochen · {} Einträge an {} Tagen · {}", weeks, s.total, s.active_days, peak),
-        format!("{} Wochen · {} Einträge an {} Tagen", weeks, s.total, s.active_days),
-        format!("{} Wochen · {} Einträge", weeks, s.total),
-        format!("{} Einträge", s.total),
+        format!("{} weeks · {} entries on {} days · {}", weeks, s.total, s.active_days, peak),
+        format!("{} weeks · {} entries on {} days", weeks, s.total, s.active_days),
+        format!("{} weeks · {} entries", weeks, s.total),
+        format!("{} entries", s.total),
     ];
-    let head = "Aktivität ";
+    let head = "Activity ";
     let rest = variants.iter().find(|v| width(head) + width(v) <= max_w).cloned().unwrap_or_default();
     let head = if rest.is_empty() && width(head.trim_end()) > max_w { String::new() } else { head.to_string() };
     vec![(head, theme.title()), (rest, theme.dim())]
 }
 
 pub fn finding_legend() -> [(&'static str, &'static str); 4] {
-    [("V", "veraltet"), ("G", "groß"), ("T", "tote Links"), ("W", "Waise")]
+    [("S", "stale"), ("L", "large"), ("D", "dead links"), ("O", "orphan")]
+}
+
+/// Rahmen eines Feldes (abgerundet, im ASCII-Modus schlicht); `focus` färbt ihn in der Akzentfarbe.
+/// Gibt die Innenfläche zurück (leer, wenn kein Platz bleibt).
+pub fn panel(buf: &mut Buffer, r: Rect, theme: &Theme, focus: bool) -> Rect {
+    use ratatui::widgets::{Block, BorderType, Widget};
+    let r = r.intersection(buf.area);
+    if r.width < 2 || r.height < 2 {
+        return Rect::new(r.x, r.y, 0, 0);
+    }
+    let bt = if theme.ascii { BorderType::Plain } else { BorderType::Rounded };
+    Block::bordered().border_type(bt).border_style(theme.border(focus)).render(r, buf);
+    Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2)
+}
+
+/// Titel in der oberen Rahmenlinie: links ab Spalte 2, mit je einem Leerzeichen davor und dahinter.
+/// Gibt die x-Position hinter dem Titel zurück.
+pub fn panel_title(buf: &mut Buffer, r: Rect, spans: &[(String, Style)]) -> u16 {
+    if r.width < 6 || r.height == 0 {
+        return r.x;
+    }
+    let max = (r.width - 4) as usize;
+    let mut v: Spans = vec![(" ".to_string(), Style::default())];
+    v.extend(spans.iter().cloned());
+    v.push((" ".to_string(), Style::default()));
+    put_spans(buf, r.x + 2, r.y, &v, max.min(crate::text::spans_width(&v)))
+}
+
+/// Zusatz rechts in der oberen Rahmenlinie (z. B. Sortierung), nur wenn er neben `taken` passt.
+pub fn panel_note(buf: &mut Buffer, r: Rect, taken: u16, spans: &[(String, Style)]) {
+    let mut v: Spans = vec![(" ".to_string(), Style::default())];
+    v.extend(spans.iter().cloned());
+    v.push((" ".to_string(), Style::default()));
+    let w = crate::text::spans_width(&v) as u16;
+    if r.width < 6 || r.x + r.width < w + 2 {
+        return;
+    }
+    let x = r.x + r.width - 2 - w;
+    if x > taken + 1 {
+        put_spans(buf, x, r.y, &v, w as usize);
+    }
 }

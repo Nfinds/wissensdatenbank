@@ -65,7 +65,7 @@ impl Date {
 
     pub fn month_abbr(self) -> &'static str {
         const M: [&str; 12] = [
-            "Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ];
         M[(self.ymd().1 - 1) as usize]
     }
@@ -78,7 +78,7 @@ impl fmt::Display for Date {
     }
 }
 
-pub const WEEKDAYS: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+pub const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 /// Frische nach Alter der letzten Änderung. Schwellen an genau einer Stelle.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -110,15 +110,15 @@ impl Freshness {
     }
 }
 
-/// Kurze Altersangabe in höchstens 5 Zeichen: `heute`, `3T`, `2W`, `4M`, `1J`.
+/// Kurze Altersangabe in höchstens 5 Zeichen: `today`, `3d`, `2w`, `4m`, `1y`.
 pub fn age_label(age_days: Option<i32>) -> String {
     match age_days {
         None => "–".to_string(),
-        Some(a) if a <= 0 => "heute".to_string(),
-        Some(a) if a < 14 => format!("{a}T"),
-        Some(a) if a < 70 => format!("{}W", a / 7),
-        Some(a) if a < 365 => format!("{}M", (a / 30).max(2)),
-        Some(a) => format!("{}J", a / 365),
+        Some(a) if a <= 0 => "today".to_string(),
+        Some(a) if a < 14 => format!("{a}d"),
+        Some(a) if a < 70 => format!("{}w", a / 7),
+        Some(a) if a < 365 => format!("{}m", (a / 30).max(2)),
+        Some(a) => format!("{}y", a / 365),
     }
 }
 
@@ -132,15 +132,15 @@ pub enum NoteType {
 impl NoteType {
     pub fn label(self) -> &'static str {
         match self {
-            NoteType::Overview => "Übersicht",
-            NoteType::Topic => "Thema",
-            NoteType::Source => "Quelle",
+            NoteType::Overview => "overview",
+            NoteType::Topic => "topic",
+            NoteType::Source => "source",
         }
     }
     pub fn mark(self) -> char {
         match self {
-            NoteType::Overview => 'Ü',
-            NoteType::Source => 'Q',
+            NoteType::Overview => 'O',
+            NoteType::Source => 'S',
             NoteType::Topic => ' ',
         }
     }
@@ -165,10 +165,10 @@ impl SectionKind {
     pub const MARKS: [(SectionKind, char); 6] = [
         (SectionKind::State, 'S'),
         (SectionKind::Open, 'O'),
-        (SectionKind::Decisions, 'E'),
+        (SectionKind::Decisions, 'D'),
         (SectionKind::Lessons, 'L'),
-        (SectionKind::Evidence, 'P'),
-        (SectionKind::Sources, 'Q'),
+        (SectionKind::Evidence, 'E'),
+        (SectionKind::Sources, 'R'),
     ];
 
     pub fn bit(self) -> u8 {
@@ -187,14 +187,14 @@ impl SectionKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            SectionKind::State => "Stand",
-            SectionKind::Open => "Offen",
-            SectionKind::Decisions => "Entscheidungen",
-            SectionKind::Lessons => "Lehren",
-            SectionKind::Evidence => "Prüfungen",
-            SectionKind::Sources => "Quellen",
-            SectionKind::Paths => "Pfade",
-            SectionKind::Topics => "Themen",
+            SectionKind::State => "State",
+            SectionKind::Open => "Open",
+            SectionKind::Decisions => "Decisions",
+            SectionKind::Lessons => "Lessons",
+            SectionKind::Evidence => "Evidence",
+            SectionKind::Sources => "Sources",
+            SectionKind::Paths => "Paths",
+            SectionKind::Topics => "Topics",
             SectionKind::Other => "",
         }
     }
@@ -229,10 +229,10 @@ impl Status {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Status::Active => "aktiv",
-            Status::Paused => "pausiert",
-            Status::Done => "fertig",
-            Status::Superseded => "überholt",
+            Status::Active => "active",
+            Status::Paused => "paused",
+            Status::Done => "done",
+            Status::Superseded => "superseded",
         }
     }
 }
@@ -470,11 +470,11 @@ mod tests {
 
     #[test]
     fn labels() {
-        assert_eq!(age_label(Some(0)), "heute");
-        assert_eq!(age_label(Some(3)), "3T");
-        assert_eq!(age_label(Some(21)), "3W");
-        assert_eq!(age_label(Some(120)), "4M");
-        assert_eq!(age_label(Some(800)), "2J");
+        assert_eq!(age_label(Some(0)), "today");
+        assert_eq!(age_label(Some(3)), "3d");
+        assert_eq!(age_label(Some(21)), "3w");
+        assert_eq!(age_label(Some(120)), "4m");
+        assert_eq!(age_label(Some(800)), "2y");
         assert_eq!(bytes_short(1_340_170), "1.3M");
         assert_eq!(bytes_short(250_159), "250K");
         assert_eq!(tokens_short(3200), "~3.2k");

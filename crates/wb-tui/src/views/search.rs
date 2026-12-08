@@ -25,7 +25,7 @@ pub(crate) fn hit_from_note(n: NoteInfo) -> SearchHit {
     }
 }
 
-const FILTERS: [&str; 3] = ["alle", "Themen", "Quellen"];
+const FILTERS: [&str; 3] = ["all", "topics", "sources"];
 const LIMIT: usize = 60;
 
 impl App<'_> {
@@ -52,22 +52,22 @@ impl App<'_> {
     pub(crate) fn search_headline(&self) -> String {
         let q = self.se.query.trim();
         if q.is_empty() {
-            return format!("Zuletzt geändert · {} Notizen · tippen zum Suchen", self.se.hits.len());
+            return format!("Recently changed · {} notes · type to search", self.se.hits.len());
         }
         let n = self.se.hits.len();
         if n == 0 {
-            return format!("„{q}“ · keine Treffer");
+            return format!("“{q}” · no hits");
         }
         let mut projects: Vec<&str> = self.se.hits.iter().filter_map(|h| h.project.as_deref()).collect();
         projects.sort();
         projects.dedup();
         let more = if self.se.total_unfiltered >= LIMIT { "+" } else { "" };
-        let proj = if projects.len() == 1 { "1 Projekt".to_string() } else { format!("{} Projekten", projects.len()) };
-        format!("„{q}“ · {n}{more} Treffer in {proj}")
+        let proj = if projects.len() == 1 { "1 project".to_string() } else { format!("{} projects", projects.len()) };
+        format!("“{q}” · {n}{more} {} in {proj}", if n == 1 { "hit" } else { "hits" })
     }
 
     pub(crate) fn search_hints(&self) -> Vec<(&'static str, &'static str)> {
-        vec![("↑↓", "wählen"), ("Enter", "öffnen"), ("Tab", "Filter"), ("Esc", "leeren/zurück"), ("F1–F4", "Ansicht")]
+        vec![("↑↓", "select"), ("Enter", "read"), ("Tab", "filter"), ("Esc", "clear/back"), ("F1–F4", "view")]
     }
 
     pub(crate) fn search_key(&mut self, key: KeyEvent) {
@@ -133,7 +133,7 @@ impl App<'_> {
         let x = put(buf, x, body.y, &q, qw, theme.title());
         put(buf, x, body.y, &g.cursor.to_string(), 1, theme.accent());
         if self.se.query.is_empty() {
-            put(buf, x + 1, body.y, "Begriffe eingeben …", 20, theme.dim());
+            put(buf, x + 1, body.y, "type to search …", 16, theme.dim());
         }
         // Filter rechts
         let mut fx = body.x + body.width;
@@ -148,26 +148,45 @@ impl App<'_> {
         }
 
         let wide = body.width >= 100;
-        let list_top = body.y + 2;
-        let avail_h = body.height.saturating_sub(2);
+        let list_top = body.y + 1;
+        let avail_h = body.height.saturating_sub(1);
         if self.se.hits.is_empty() {
-            let msg = if self.se.query.trim().is_empty() { "Noch keine Notizen." } else { "Keine Treffer. Weniger oder andere Begriffe versuchen." };
-            put(buf, body.x + 2, list_top, msg, body.width as usize - 4, theme.dim());
+            let r = Rect::new(body.x, list_top, body.width, avail_h);
+            let inner = panel(buf, r, &theme, true);
+            panel_title(buf, r, &[("Search".to_string(), theme.panel_title())]);
+            let msg = if self.se.query.trim().is_empty() { "No notes yet." } else { "No hits. Try fewer or different terms." };
+            if inner.height > 0 {
+                put(buf, inner.x + 1, inner.y, msg, (inner.width as usize).saturating_sub(2), theme.dim());
+            }
             return;
         }
-        let (list_rect, prev_rect) = if wide {
+        // Liste (führendes Feld, Akzentrahmen) und Vorschau, nebeneinander oder untereinander
+        let (list_box, prev_box) = if wide {
             let lw = (body.width * 45 / 100).max(44);
-            (
-                Rect::new(body.x, list_top, lw, avail_h),
-                Rect::new(body.x + lw + 1, list_top, body.width - lw - 2, avail_h),
-            )
+            (Rect::new(body.x, list_top, lw, avail_h), Rect::new(body.x + lw + 1, list_top, body.width - lw - 1, avail_h))
         } else {
-            let lh = (avail_h * 45 / 100).max(5).min(avail_h.saturating_sub(5));
-            (
-                Rect::new(body.x, list_top, body.width, lh),
-                Rect::new(body.x + 1, list_top + lh + 1, body.width - 2, avail_h.saturating_sub(lh + 1)),
-            )
+            let lh = (avail_h * 45 / 100).max(7).min(avail_h.saturating_sub(7));
+            (Rect::new(body.x, list_top, body.width, lh), Rect::new(body.x, list_top + lh, body.width, avail_h.saturating_sub(lh)))
         };
+        let list_rect = panel(buf, list_box, &theme, true);
+        let n = self.se.hits.len();
+        let more = if self.se.total_unfiltered >= LIMIT { "+" } else { "" };
+        let (head, sub) = if self.se.query.trim().is_empty() {
+            ("Recent", format!(" {}/{n}", self.se.sel + 1))
+        } else {
+            ("Search", format!(" {} of {n}{more} {}", self.se.sel + 1, if n == 1 { "hit" } else { "hits" }))
+        };
+        panel_title(buf, list_box, &[(head.to_string(), theme.panel_title()), (sub, theme.dim())]);
+        let pi = panel(buf, prev_box, &theme, false);
+        let prev_rect = Rect::new(pi.x + 1, pi.y, pi.width.saturating_sub(2), pi.height);
+        if let Some(h) = self.se.hits.get(self.se.sel) {
+            let (t, st) = if h.status == Some(Status::Superseded) {
+                (format!("{} {}  (superseded)", g.superseded, h.title), theme.dim())
+            } else {
+                (h.title.clone(), theme.panel_title())
+            };
+            panel_title(buf, prev_box, &[(t, st)]);
+        }
         let per = if wide { 2 } else { 1 };
         let rows = (list_rect.height as usize) / per;
         let off = scroll_offset(self.se.sel, self.se.hits.len(), rows);
@@ -183,8 +202,8 @@ impl App<'_> {
             let crumb = match (&h.project, &h.section) {
                 (Some(p), Some(s)) => format!("{p} {} {s}", g.arrow),
                 (Some(p), None) => p.clone(),
-                (None, Some(s)) => format!("Quelle {} {s}", g.arrow),
-                (None, None) => "Quelle".to_string(),
+                (None, Some(s)) => format!("source {} {s}", g.arrow),
+                (None, None) => "source".to_string(),
             };
             let old = h.status == Some(Status::Superseded);
             let tstyle = if old {
@@ -197,11 +216,11 @@ impl App<'_> {
             let ty = if old {
                 format!("{} ", g.superseded)
             } else if h.ntype == NoteType::Source {
-                "Q ".to_string()
+                "S ".to_string()
             } else {
                 String::new()
             };
-            let crumb = if old && wide { format!("{crumb} · überholt") } else { crumb };
+            let crumb = if old && wide { format!("{crumb} · superseded") } else { crumb };
             if wide {
                 let mut rw = RowWriter::new(buf, list_rect.x, y, list_rect.width);
                 rw.cell(&(off + r + 1).to_string(), 2, Align::Right, theme.dim(), g.ellipsis);
@@ -229,14 +248,6 @@ impl App<'_> {
             }
         }
 
-        // Trennlinie bzw. senkrechter Strich
-        if wide {
-            for y in list_top..list_top + avail_h {
-                put(buf, list_rect.x + list_rect.width, y, &g.sep.to_string(), 1, theme.dim());
-            }
-        } else {
-            put(buf, body.x + 1, prev_rect.y.saturating_sub(1), &g.rule.to_string().repeat(body.width as usize - 2), body.width as usize - 2, theme.dim());
-        }
         if let Some(h) = self.se.hits.get(self.se.sel) {
             self.draw_preview(buf, prev_rect, h);
         }
@@ -249,14 +260,8 @@ impl App<'_> {
         let theme = self.theme;
         let g = theme.glyphs();
         let w = r.width as usize;
+        // der Titel steht im Rahmen des Feldes
         let mut y = r.y;
-        if h.status == Some(Status::Superseded) {
-            let t = format!("{} {}  (überholt)", g.superseded, h.title);
-            put(buf, r.x, y, &truncate(&t, w, g.ellipsis), w, theme.dim());
-        } else {
-            put(buf, r.x, y, &truncate(&h.title, w, g.ellipsis), w, theme.title());
-        }
-        y += 1;
         let crumb = match (&h.project, &h.section) {
             (Some(p), Some(s)) => format!("{p} {a} {} {a} {s}", h.title, a = g.arrow),
             (Some(p), None) => format!("{p} {} {}", g.arrow, h.title),
@@ -267,9 +272,20 @@ impl App<'_> {
             put(buf, r.x, y, &truncate(&crumb, w, g.ellipsis), w, theme.dim());
             y += 1;
         }
-        let ago = h.modified.map(|d| format!(" · geändert {d} ({})", age_label(Some(self.today.since(d).max(0))))).unwrap_or_default();
-        let lines = if h.line_end > h.line_start { format!("L{}–{}", h.line_start, h.line_end) } else { "Notiz".to_string() };
-        put(buf, r.x, y, &truncate(&format!("{lines} · {}{ago}", tokens_short(h.tokens) + " T"), w, g.ellipsis), w, theme.dim());
+        let ago = h.modified.map(|d| format!(" · changed {d} ({})", age_label(Some(self.today.since(d).max(0))))).unwrap_or_default();
+        let lines = if h.line_end > h.line_start { format!("L{}–{}", h.line_start, h.line_end) } else { "note".to_string() };
+        // Tokenpreis hervorgehoben, der Rest gedämpft
+        let meta: Spans = vec![
+            (format!("{lines} · "), theme.dim()),
+            (tokens_short(h.tokens) + "t", theme.accent_hi()),
+            (ago, theme.dim()),
+        ];
+        let meta = if crate::text::spans_width(&meta) <= w {
+            meta
+        } else {
+            vec![(truncate(&meta.iter().map(|(t, _)| t.as_str()).collect::<String>(), w, g.ellipsis), theme.dim())]
+        };
+        put_spans(buf, r.x, y, &meta, w);
         y += 1;
         put(buf, r.x, y, &g.rule.to_string().repeat(w), w, theme.dim());
         y += 1;
@@ -279,7 +295,7 @@ impl App<'_> {
             put_spans(buf, r.x, y + i as u16, l, w);
         }
         if r.y + r.height > y {
-            put(buf, r.x, r.y + r.height - 1, "Enter öffnet die Notiz an dieser Stelle", w, theme.dim());
+            put(buf, r.x, r.y + r.height - 1, "Enter opens the note at this spot", w, theme.dim());
         }
     }
 

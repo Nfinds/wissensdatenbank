@@ -1,8 +1,8 @@
- Wissensbank   1 Übersicht   2 Projekt   3 Suche   4 Graph              fixture
- Lagerung Notizen · 4 eingehend · 2 ausgehend
- Ebene Notizen · Tiefe 2 · d Tiefe · p Ebene
+ wb   1 Overview   2 Project   3 Search   4 Graph                       fixture
+ Lagerung Notizen · 4 incoming · 2 outgoing
+ level notes · depth 2 · d depth · p level
 
- Eingehend                  Fokus                      Ausgehend
+ Incoming                   Focus                      Outgoing
  ● Aufbau Grundlagen   ──┐
  ● Skizzen Version 2   ──┼─ ● Lagerung Notizen    ──┬─ ◕ Materialliste Plan
  ◕ Messwerte Stand     ──┤                          └─ ◐ Abnahme Regeln
@@ -21,4 +21,4 @@
 
 
 
- ←↑↓→ wählen  o lesen  d Tiefe  p Notizen/Projekte  Esc zurück  ? Hilfe  q Ende
+ ←↑↓→ select  o read  d depth  p notes/projects  Esc back  ? help  q quit

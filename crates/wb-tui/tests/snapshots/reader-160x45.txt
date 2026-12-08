@@ -1,9 +1,9 @@
- Wissensbank   1 Übersicht   2 Projekt   3 Suche   4 Graph                                                                                              fixture
- Segelboot-Restaurierung › Lagerung Notizen · Thema · ~665 T · geändert 2026-11-07 · vor 2T
- Lagerung Notizen                                                                                                         │ Gliederung
+ wb   1 Overview   2 Project   3 Search   4 Graph                                                                                                       fixture
+ Segelboot-Restaurierung › Lagerung Notizen · topic · ~665t · changed 2026-11-07 · 2d ago
+ Lagerung Notizen                                                                                                         │ Outline
                                                                                                                           │▸S Aktueller Stand               ~84
  Aktueller Stand                                                                                                          │ O Nächster Schritt             ~112
-                                                                                                                          │ P Prüfungen                    ~140
+                                                                                                                          │ E Prüfungen                    ~140
  Entscheidung: der Sensor bleibt wie geplant, weil der Aufwand sonst nicht zu rechtfertigen wäre. Entscheidung: das       │
  Protokoll bleibt wie geplant, weil so der Zeitplan hält. Gemessen wurden 94 Werte über 26 Tage, die Streuung ist klein   │ Links  → 2  ← 4
  genug für den Vergleich.                                                                                                 │  1 → Materialliste Plan
@@ -42,4 +42,4 @@
                                                                                                                           │
                                                                                                                           │
                                                                                                                           │
- ↑↓ Link wählen  Enter folgen  Tab zurück zum Text  Esc zurück  ? Hilfe  q Ende
+ ↑↓ select link  Enter follow  Tab back to text  Esc back  ? help  q quit

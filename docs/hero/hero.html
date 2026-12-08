@@ -4,41 +4,60 @@
 <meta charset="utf-8">
 <title>wb hero</title>
 <style>
-  /* Source of docs/img/hero.png (1600x760), rendered by docs/screenshots.ps1.
-     NansiFinds brand: ink and white, the Software colour (Smaragd #10936B) only as the ring around the mascot. */
-  :root { --ink: #0B0B0C; --white: #FFFFFF; --grey: #A9ABB0; --label: #3C3C3D; }
+  /* Source of docs/img/hero-dark.png and docs/img/hero-light.png (1280x640, also the social preview),
+     rendered by docs/screenshots.ps1. Open with ?light for the light variant.
+     NansiFinds brand: ink and white; the Software colour (Smaragd #10936B) as the ring and for token prices. */
+  :root { --bg: #0B0B0C; --fg: #FFFFFF; --muted: #A9ABB0; --line: #26262A; --card: #121214; --hit: #12251F; --accent: #2BD29A; }
+  .light { --bg: #FFFFFF; --fg: #0B0B0C; --muted: #55565A; --line: #E2E2E4; --card: #F6F6F7; --hit: #E3F2EC; --accent: #0B7556; }
   * { box-sizing: border-box; margin: 0; }
-  html, body { width: 1600px; height: 760px; background: var(--ink); overflow: hidden; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
   body {
-    color: var(--white);
+    background: var(--bg); color: var(--fg);
     font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-    display: grid; grid-template-columns: 1fr 520px; column-gap: 64px;
-    align-items: center; padding: 0 96px 0 96px;
+    display: grid; grid-template-columns: minmax(0, 1fr) 440px; column-gap: 56px;
+    align-items: center; padding: 0 72px;
   }
-  .tag {
-    display: inline-block; background: var(--label); color: var(--white);
-    font: 600 22px "Segoe UI", sans-serif; letter-spacing: .02em;
-    padding: 8px 18px; border-radius: 999px;
+  .left { display: flex; flex-direction: column; gap: 40px; }
+  .brand { display: flex; align-items: center; gap: 16px; }
+  .brand img { width: 64px; height: 64px; }
+  .brand b { font: 700 34px "Cascadia Mono", Consolas, monospace; letter-spacing: -0.02em; }
+  .brand span { font-size: 20px; color: var(--muted); }
+  h1 { font-size: 70px; line-height: 1.0; letter-spacing: -0.035em; font-weight: 700; }
+  h1 span { color: var(--muted); }
+  .stats { display: flex; gap: 56px; }
+  .stats div { display: flex; flex-direction: column; }
+  .stats b { font-size: 44px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+  .stats b.a { color: var(--accent); }
+  .stats span { font-size: 22px; color: var(--muted); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 26px 28px;
+    display: flex; flex-direction: column; gap: 16px;
+    font: 20px/1.45 "Cascadia Mono", Consolas, monospace;
   }
-  h1 { margin-top: 34px; font-size: 96px; line-height: 1.0; letter-spacing: -0.035em; font-weight: 700; }
-  h1 .soft { color: var(--grey); }
-  .lede { margin-top: 34px; font-size: 29px; line-height: 1.42; max-width: 860px; color: #E6E7E9; }
-  .cmd {
-    margin-top: 40px; display: inline-block; padding: 14px 22px; border-radius: 12px;
-    background: #15181d; border: 1px solid #2b3038;
-    font: 24px "Cascadia Mono", Consolas, monospace; color: #E6E7E9;
-  }
-  .cmd .p { color: #6b7380; }
-  .mascot { width: 520px; height: 520px; }
+  .card .p { color: var(--muted); }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .row b.t { color: var(--accent); }
+  .sel { background: var(--hit); margin: 0 -14px; padding: 6px 14px; border-radius: 10px; }
+  .sep { border-top: 1px dashed var(--line); padding-top: 14px; }
+  .muted { color: var(--muted); }
 </style>
+<script>if (location.search.includes("light")) document.documentElement.className = "light";</script>
 </head>
 <body>
-  <div>
-    <span class="tag">wb · knowledge base for AI agents</span>
-    <h1><span class="soft">A human forgets.</span><br>Your AI never does.</h1>
-    <p class="lede">Elephant memory for coding agents: plain Markdown notes, found by section in milliseconds, at a fraction of the tokens.</p>
-    <div class="cmd"><span class="p">$</span> wb search backup restore</div>
+  <div class="left">
+    <div class="brand"><img src="../brand/elephant.svg" alt=""><b>wb</b><span>memory for coding agents</span></div>
+    <h1>One section.<br><span>Not the whole file.</span></h1>
+    <div class="stats">
+      <div><b class="a">46 %</b><span>fewer tokens</span></div>
+      <div><b>28 / 28</b><span>answers found</span></div>
+    </div>
   </div>
-  <img class="mascot" src="../brand/elephant.svg" alt="">
+  <div class="card">
+    <div><span class="p">$</span> <b>wb search backup restore</b></div>
+    <div class="row"><span>Backup<b>#Restore</b></span><b class="t">~30t</b></div>
+    <div class="row sel"><span>Backup<b>#Tests</b></span><b class="t">~29t</b></div>
+    <div class="sep"><span class="p">$</span> <b>wb read "Backup#Tests"</b></div>
+    <div class="row muted"><span>§ Tests</span><b class="t">29 tokens</b></div>
+  </div>
 </body>
 </html>

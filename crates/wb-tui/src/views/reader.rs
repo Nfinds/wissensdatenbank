@@ -67,34 +67,34 @@ impl App<'_> {
     }
 
     pub(crate) fn reader_headline(&self) -> String {
-        let Some(path) = self.rd.path.as_deref() else { return "Keine Notiz".into() };
+        let Some(path) = self.rd.path.as_deref() else { return "No note".into() };
         match self.doc(path) {
             Some(d) => {
                 let i = &d.info;
                 let age = i.modified.map(|m| self.today.since(m).max(0));
                 let proj = i.project.as_deref().map(|p| format!("{p} › ")).unwrap_or_default();
                 format!(
-                    "{proj}{} · {} · {} · geändert {} · {}",
+                    "{proj}{} · {} · {} · changed {} · {}",
                     i.title,
                     i.ntype.label(),
-                    tokens_short(i.tokens) + " T",
+                    tokens_short(i.tokens) + "t",
                     i.modified.map(|d| d.to_string()).unwrap_or_else(|| "?".into()),
                     match age {
-                        Some(0) => "heute".to_string(),
-                        Some(a) => format!("vor {}", age_label(Some(a))),
+                        Some(0) => "today".to_string(),
+                        Some(a) => format!("{} ago", age_label(Some(a))),
                         None => String::new(),
                     }
                 )
             }
-            None => format!("Notiz nicht gefunden: {path}"),
+            None => format!("Note not found: {path}"),
         }
     }
 
     pub(crate) fn reader_hints(&self) -> Vec<(&'static str, &'static str)> {
         if self.rd.focus_links {
-            vec![("↑↓", "Link wählen"), ("Enter", "folgen"), ("Tab", "zurück zum Text"), ("Esc", "zurück")]
+            vec![("↑↓", "select link"), ("Enter", "follow"), ("Tab", "back to text"), ("Esc", "back")]
         } else {
-            vec![("↑↓", "blättern"), ("Space", "Seite"), ("[ ]", "Abschnitt"), ("Tab", "Links"), ("g", "Graph"), ("e", "Editor"), ("Esc", "zurück")]
+            vec![("↑↓", "scroll"), ("Space", "page"), ("[ ]", "section"), ("Tab", "links"), ("g", "graph"), ("e", "edit"), ("Esc", "back")]
         }
     }
 
@@ -160,7 +160,7 @@ impl App<'_> {
         let g = theme.glyphs();
         let geo = geometry(body);
         let Some((r, doc)) = self.reader_render(geo.text.width as usize) else {
-            put(buf, body.x + 2, body.y + 1, "Notiz nicht gefunden.", 21, theme.dim());
+            put(buf, body.x + 2, body.y + 1, "Note not found.", 15, theme.dim());
             return;
         };
         let h = geo.text.height as usize;
@@ -181,7 +181,7 @@ impl App<'_> {
             let links = self.reader_link_list();
             if !links.is_empty() {
                 let out = links.iter().filter(|(o, _)| *o).count();
-                let t = format!("Tab: Links ({out} aus, {} ein)", links.len() - out);
+                let t = format!("Tab: links ({out} out, {} in)", links.len() - out);
                 let tw = t.chars().count() as u16;
                 put(buf, body.x + body.width - tw - 1, body.y + body.height - 1, &t, tw as usize, theme.dim());
             }
@@ -194,7 +194,7 @@ impl App<'_> {
             put(buf, side.x - 1, y, &g.sep.to_string(), 1, theme.dim());
         }
         let mut y = side.y;
-        put(buf, side.x + 1, y, "Gliederung", 10, theme.title());
+        put(buf, side.x + 1, y, "Outline", 7, theme.title());
         y += 1;
         let max_outline = (side.height as usize / 2).max(4);
         // aktuell = der letzte Abschnitt, dessen Überschrift schon erreicht ist; mit Pfeil markiert,
@@ -232,7 +232,7 @@ impl App<'_> {
             }
             let arrow = if *out { "→" } else { "←" };
             let label = match (&l.project, l.ntype) {
-                (_, NoteType::Source) => format!("Q {}", l.title),
+                (_, NoteType::Source) => format!("S {}", l.title),
                 (Some(p), _) if Some(p) != self.doc(self.rd.path.as_deref().unwrap_or("")).and_then(|d| d.info.project.clone()).as_ref() => format!("{p} {} {}", g.arrow, l.title),
                 _ => l.title.clone(),
             };
@@ -242,7 +242,7 @@ impl App<'_> {
             put(buf, side.x + 6, yy, &truncate(&label, side.width as usize - 7, g.ellipsis), side.width as usize - 7, if sel { theme.title() } else { theme.link() });
         }
         if links.is_empty() && room > 0 {
-            put(buf, side.x + 1, y, "keine", 5, theme.dim());
+            put(buf, side.x + 1, y, "none", 4, theme.dim());
         }
     }
 
@@ -270,10 +270,10 @@ impl App<'_> {
             let y = r.y + 1 + (i - off) as u16;
             let sel = i == self.rd.link_sel;
             if sel {
-                crate::text::fill(buf, Rect::new(r.x, y, r.width, 1), theme.tab_active());
+                crate::text::fill(buf, Rect::new(r.x, y, r.width, 1), theme.selected());
             }
             let t = format!("{} {}", if *out { "→" } else { "←" }, l.title);
-            put(buf, r.x + 1, y, &truncate(&t, r.width as usize - 2, g.ellipsis), r.width as usize - 2, if sel { theme.tab_active() } else { theme.link() });
+            put(buf, r.x + 1, y, &truncate(&t, r.width as usize - 2, g.ellipsis), r.width as usize - 2, if sel { theme.title() } else { theme.link() });
         }
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::app::*;
 use crate::model::*;
-use crate::text::{put, put_spans, truncate};
+use crate::text::{put, put_spans, truncate, Spans};
 use crate::ui::*;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -68,7 +68,7 @@ fn columns(w: usize, show_status: bool) -> Cols {
     let mut c = Cols { name: 0, spark: true, act: true, notes: true, bar: true, kb: true, age: true, open: true, status: 0 };
     let sum = |c: &Cols| -> usize {
         let mut t = 0;
-        for (on, wi) in [(c.spark, 12), (c.act, 4), (c.notes, 4), (c.bar, 6), (c.kb, 5), (c.age, 5), (c.open, 5)] {
+        for (on, wi) in [(c.spark, 13), (c.act, 4), (c.notes, 5), (c.bar, 6), (c.kb, 5), (c.age, 5), (c.open, 5)] {
             if on {
                 t += 1 + wi;
             }
@@ -158,23 +158,23 @@ impl App<'_> {
         let sources = self.src.sources();
         let pl = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
         let size = bytes_short(bytes);
-        let tail = if self.ov.hide_inactive { " · nur Änderung in 30 Tagen" } else { "" };
-        let proj = pl(n, "Projekt", "Projekte");
-        let nt = pl(notes as usize, "Notiz", "Notizen");
-        let src = pl(sources as usize, "Quelle", "Quellen");
+        let tail = if self.ov.hide_inactive { " · only changed in 30 days" } else { "" };
+        let proj = pl(n, "project", "projects");
+        let nt = pl(notes as usize, "note", "notes");
+        let src = pl(sources as usize, "source", "sources");
         let variants = [
-            format!("{proj} · {nt} · {src} · {size} · {active} aktiv · {week} in 7 Tagen geändert · Befunde in {bad}{tail}"),
-            format!("{proj} · {nt} · {src} · {active} aktiv · {week} in 7 Tagen geändert · Befunde in {bad}{tail}"),
-            format!("{proj} · {nt} · {active} aktiv · {week} in 7 T. geändert · Befunde in {bad}{tail}"),
-            format!("{proj} · {active} aktiv · {week} in 7 T. geändert · Befunde in {bad}{tail}"),
-            format!("{proj} · {active} aktiv · {week} in 7 T. · {bad} mit Befund{tail}"),
+            format!("{proj} · {nt} · {src} · {size} · {active} active · {week} changed in 7 days · {bad} with findings{tail}"),
+            format!("{proj} · {nt} · {src} · {active} active · {week} changed in 7 days · {bad} with findings{tail}"),
+            format!("{proj} · {nt} · {active} active · {week} changed in 7 d · {bad} with findings{tail}"),
+            format!("{proj} · {active} active · {week} changed in 7 d · {bad} with findings{tail}"),
+            format!("{proj} · {active} active · {week} in 7 d · {bad} with findings{tail}"),
         ];
         let last = variants.len() - 1;
         variants.into_iter().enumerate().find(|(i, v)| *i == last || crate::text::width(v) <= avail).map(|(_, v)| v).unwrap_or_default()
     }
 
     pub(crate) fn overview_hints(&self) -> Vec<(&'static str, &'static str)> {
-        vec![("↑↓", "wählen"), ("Enter", "Projekt"), ("s", "Sortierung"), ("f", "30 Tage"), ("g", "Graph"), ("/", "Suche")]
+        vec![("↑↓", "select"), ("Enter", "open"), ("s", "sort"), ("f", "30 days"), ("g", "graph"), ("/", "search")]
     }
 
     pub(crate) fn overview_key(&mut self, key: KeyEvent) {
@@ -219,31 +219,15 @@ impl App<'_> {
         }
     }
 
-    pub(crate) fn overview_draw(&self, body: Rect, buf: &mut Buffer) {
+    /// Kopfzeile und Zeilen der Projekttabelle in `r` (erste Zeile Kopf, dann höchstens `rows` Zeilen).
+    fn ov_table(&self, buf: &mut Buffer, r: Rect, rows: usize, order: &[usize], pos: usize) {
         let theme = self.theme;
         let g = theme.glyphs();
-        let order = self.ov_order();
-        let pos = if self.plain { 0 } else { self.ov_sel_pos(&order) };
-        // Statische Ausgabe (`wb stats`): höchstens STATS_ROWS Projekte, darunter „n von m“, dann immer
-        // die Heatmap (Vertrag §16.4). Interaktiv: Heatmap ab 20 Zeilen.
-        let shown_plain = order.len().min(crate::stats::STATS_ROWS);
-        let hint_row = self.plain && order.len() > shown_plain;
-        // unter 26 Spalten neben der Heatmap steht die Legende in einer eigenen Zeile darunter (auch interaktiv)
-        let legend_below = heat_side_width(body.width) < 26;
-        let heat_h = if self.plain || body.height >= 20 { (HEATMAP_ROWS + legend_below as u16).min(body.height) } else { 0 };
-        let table_h = if self.plain {
-            (2 + shown_plain.max(1) as u16 + hint_row as u16).min(body.height.saturating_sub(heat_h))
-        } else {
-            body.height - heat_h
-        };
-        let rows = if self.plain { shown_plain } else { table_h.saturating_sub(1) as usize };
         let show_status = self.projects.iter().any(|p| p.status.is_some());
-        let cols = columns(body.width as usize, show_status);
+        let cols = columns(r.width as usize, show_status);
         let max_bytes = self.projects.iter().map(|p| p.bytes).max().unwrap_or(0);
-
-        // Kopfzeile der Tabelle
         {
-            let mut rw = RowWriter::new(buf, body.x, body.y, body.width);
+            let mut rw = RowWriter::new(buf, r.x, r.y, r.width);
             let sorted = |k: OvSort| self.ov.sort == k;
             let hs = |k: OvSort| if sorted(k) { theme.accent() } else { theme.dim() };
             let marker = if self.ov.reverse { g.sort_up } else { g.sort_down };
@@ -251,24 +235,24 @@ impl App<'_> {
             rw.cell("", 1, Align::Left, theme.dim(), g.ellipsis);
             rw.gap();
             mark_at.push((rw.x, OvSort::Name));
-            rw.cell("Projekt", cols.name, Align::Left, hs(OvSort::Name), g.ellipsis);
+            rw.cell("Project", cols.name, Align::Left, hs(OvSort::Name), g.ellipsis);
             if cols.spark {
                 rw.gap();
                 mark_at.push((rw.x, OvSort::Activity));
-                rw.cell("12 Wochen", 12, Align::Left, hs(OvSort::Activity), g.ellipsis);
+                rw.cell("Last 12 weeks", 13, Align::Left, hs(OvSort::Activity), g.ellipsis);
             }
             if cols.act {
                 rw.gap();
-                rw.cell("Σ4W", 4, Align::Right, hs(OvSort::Activity), g.ellipsis);
+                rw.cell("Σ4w", 4, Align::Right, hs(OvSort::Activity), g.ellipsis);
             }
             if cols.notes {
                 rw.gap();
-                rw.cell("Not.", 4, Align::Right, theme.dim(), g.ellipsis);
+                rw.cell("Notes", 5, Align::Right, theme.dim(), g.ellipsis);
             }
             if cols.bar {
                 rw.gap();
                 mark_at.push((rw.x, OvSort::Size));
-                rw.cell("Größe", 6, Align::Left, hs(OvSort::Size), g.ellipsis);
+                rw.cell("Size", 6, Align::Left, hs(OvSort::Size), g.ellipsis);
             }
             if cols.kb {
                 rw.gap();
@@ -277,11 +261,11 @@ impl App<'_> {
             if cols.age {
                 rw.gap();
                 mark_at.push((rw.x, OvSort::Age));
-                rw.cell("Alter", 5, Align::Right, hs(OvSort::Age), g.ellipsis);
+                rw.cell("Age", 5, Align::Right, hs(OvSort::Age), g.ellipsis);
             }
             if cols.open {
                 rw.gap();
-                rw.cell("Offen", 5, Align::Right, theme.dim(), g.ellipsis);
+                rw.cell("Open", 5, Align::Right, theme.dim(), g.ellipsis);
             }
             rw.gap();
             mark_at.push((rw.x, OvSort::Findings));
@@ -291,35 +275,35 @@ impl App<'_> {
                 rw.cell("Status", cols.status, Align::Left, theme.dim(), g.ellipsis);
             }
             for (x, k) in mark_at {
-                if sorted(k) && x > body.x {
-                    put(buf, x - 1, body.y, &marker.to_string(), 1, theme.accent());
+                if sorted(k) && x > r.x {
+                    put(buf, x - 1, r.y, &marker.to_string(), 1, theme.accent());
                 }
             }
         }
 
-        if order.is_empty() && table_h > 1 {
+        if order.is_empty() && r.height > 1 {
             let msg = if self.projects.is_empty() {
-                "Noch keine Projekte. Notizen unter einem Projektordner anlegen oder `wb migrate` ausführen."
+                "No projects yet. Create notes under a project folder or run `wb migrate`."
             } else {
-                "Keine Projekte mit Änderung in den letzten 30 Tagen. `f` zeigt alle."
+                "No projects changed in the last 30 days. `f` shows all."
             };
-            put(buf, body.x + 1, body.y + 1, &truncate(msg, (body.width as usize).saturating_sub(2), g.ellipsis), (body.width as usize).saturating_sub(2), theme.dim());
+            let w = (r.width as usize).saturating_sub(2);
+            put(buf, r.x + 1, r.y + 1, &truncate(msg, w, g.ellipsis), w, theme.dim());
         }
 
-        // Zeilen
         let off = scroll_offset(pos, order.len(), rows);
-        for r in 0..rows {
-            let Some(&pi) = order.get(off + r) else { break };
+        for i in 0..rows {
+            let Some(&pi) = order.get(off + i) else { break };
             let p = &self.projects[pi];
-            let y = body.y + 1 + r as u16;
-            let selected = !self.plain && off + r == pos;
+            let y = r.y + 1 + i as u16;
+            let selected = !self.plain && off + i == pos;
             if selected {
-                crate::text::fill(buf, Rect::new(body.x, y, body.width, 1), theme.selected());
+                crate::text::fill(buf, Rect::new(r.x, y, r.width, 1), theme.selected());
             }
             let old = p.status == Some(Status::Superseded);
             let fr = Freshness::of(p.last_change, self.today);
             let age = p.last_change.map(|d| self.today.since(d).max(0));
-            let mut rw = RowWriter::new(buf, body.x, y, body.width);
+            let mut rw = RowWriter::new(buf, r.x, y, r.width);
             rw.cell(&g.freshness(fr).to_string(), 1, Align::Left, theme.fresh(fr), g.ellipsis);
             rw.gap();
             let name_style = if old {
@@ -334,7 +318,7 @@ impl App<'_> {
             if cols.spark {
                 rw.gap();
                 let sp = sparkline(&p.weekly, &theme);
-                rw.spans(&sp, 12);
+                rw.spans(&sp, 13);
             }
             if cols.act {
                 rw.gap();
@@ -344,7 +328,7 @@ impl App<'_> {
             }
             if cols.notes {
                 rw.gap();
-                rw.cell(&p.notes.to_string(), 4, Align::Right, theme.text(), g.ellipsis);
+                rw.cell(&p.notes.to_string(), 5, Align::Right, theme.text(), g.ellipsis);
             }
             if cols.bar {
                 rw.gap();
@@ -373,72 +357,210 @@ impl App<'_> {
                 rw.cell(label, cols.status, Align::Left, theme.dim(), g.ellipsis);
             }
         }
+    }
+
+    /// Befundzeile der Auswahl: „5 findings, 2 other“ bzw. leer.
+    fn ov_findings_text(p: &ProjectInfo) -> String {
+        match (p.findings.total(), p.findings.other) {
+            (0, _) => String::new(),
+            (t, 0) => format!("{t} {}", if t == 1 { "finding" } else { "findings" }),
+            (t, o) => format!("{t} {}, {o} other", if t == 1 { "finding" } else { "findings" }),
+        }
+    }
+
+    /// Erste Zeile des Offen-Abschnitts samt Zahl, wie in der Spalte „Open“.
+    fn ov_open_text(&self, p: &ProjectInfo) -> String {
+        let first = p.overview.as_deref().and_then(|o| self.doc(o)).and_then(|d| section_first_line(&d, SectionKind::Open));
+        match (p.open_points, first) {
+            (0, None) => "–".to_string(),
+            (n, None) => format!("{n}"),
+            (0, Some(f)) => f,
+            (n, Some(f)) => format!("{n} · {f}"),
+        }
+    }
+
+    pub(crate) fn overview_draw(&self, body: Rect, buf: &mut Buffer) {
+        if self.plain {
+            self.overview_draw_plain(body, buf);
+        } else {
+            self.overview_draw_panels(body, buf);
+        }
+    }
+
+    /// Interaktiv: Projekte, Aktivität und Auswahl in gerahmten Feldern.
+    fn overview_draw_panels(&self, body: Rect, buf: &mut Buffer) {
+        let theme = self.theme;
+        let g = theme.glyphs();
+        let order = self.ov_order();
+        let pos = self.ov_sel_pos(&order);
+        let weeks = heat_weeks(body.width);
+        // Heatmap-Feld: Rahmen, eine Spalte Luft, Wochentage (3) und zwei Zeichen je Woche
+        let heat_w = (3 + weeks * 2 + 4) as u16;
+        let side_w = body.width.saturating_sub(heat_w + 1);
+        let side = side_w >= 28;
+        let heat_h = if body.height >= 20 { (2 + HEATMAP_ROWS - 1 + (!side) as u16).min(body.height) } else { 0 };
+        // Projektfeld so hoch wie sein Inhalt (Rahmen, Kopf, Zeilen); Platz darunter bleibt frei
+        let table_h = (body.height - heat_h).min(order.len().max(1) as u16 + 3);
+        let table_r = Rect::new(body.x, body.y, body.width, table_h);
+
+        // Projekte
+        let inner = panel(buf, table_r, &theme, true);
+        let mut title: Spans = vec![("Projects".to_string(), theme.panel_title())];
+        if !order.is_empty() {
+            title.push((format!(" {}/{}", pos + 1, order.len()), theme.dim()));
+        }
+        let taken = panel_title(buf, table_r, &title);
+        let sort = match self.ov.sort {
+            OvSort::Activity => "activity",
+            OvSort::Size => "size",
+            OvSort::Age => "age",
+            OvSort::Name => "name",
+            OvSort::Findings => "findings",
+        };
+        let arrow = if self.ov.reverse { g.sort_up } else { g.sort_down };
+        panel_note(buf, table_r, taken, &[("sort: ".to_string(), theme.dim()), (format!("{sort} {arrow}"), theme.text())]);
+        if inner.height > 0 {
+            let rows = inner.height.saturating_sub(1) as usize;
+            self.ov_table(buf, inner, rows, &order, pos);
+        }
+        if heat_h == 0 {
+            return;
+        }
+
+        // Aktivität
+        // die unteren Felder füllen den Rest der Höhe
+        let hy = body.y + table_h;
+        let heat_h = body.height - table_h;
+        let hb = Rect::new(body.x, hy, if side { heat_w } else { body.width }, heat_h);
+        let hi = panel(buf, hb, &theme, false);
+        if hi.height == 0 {
+            return;
+        }
+        // draw_heatmap beschriftet ab r.y + 1 (Monate) und r.y + 2 (Tage): r.y ist die Rahmenlinie
+        let hr = Rect::new(hi.x + 1, hb.y, hi.width.saturating_sub(1), heat_h.saturating_sub(1));
+        let (sum, _) = draw_heatmap(buf, hr, &self.series, &self.series, self.today, weeks, &theme);
+        let cap = heat_caption(&sum, weeks, &theme, (hb.width as usize).saturating_sub(6));
+        panel_title(buf, hb, &cap);
+        if !side {
+            let y = hi.y + hi.height - 1;
+            draw_legend_row(buf, hi.x + 1, y, hi.width.saturating_sub(2) as usize, &theme);
+            return;
+        }
+
+        // Auswahl und Legende
+        let sb = Rect::new(hb.x + hb.width + 1, hy, side_w, heat_h);
+        let si = panel(buf, sb, &theme, false);
+        let sel = self.ov.sel.as_deref().and_then(|n| self.project(n));
+        let t: Spans = match sel {
+            Some(p) => vec![(p.name.clone(), theme.panel_title())],
+            None => vec![("Findings".to_string(), theme.panel_title())],
+        };
+        panel_title(buf, sb, &t);
+        let x = si.x + 1;
+        let w = si.width.saturating_sub(2) as usize;
+        let mut y = si.y;
+        let end = si.y + si.height;
+        let line = |buf: &mut Buffer, y: &mut u16, k: &str, v: &str| {
+            if *y < end {
+                put(buf, x, *y, k, w, theme.dim());
+                let kx = x + 9;
+                put(buf, kx, *y, &truncate(v, w.saturating_sub(9), g.ellipsis), w.saturating_sub(9), theme.text());
+                *y += 1;
+            }
+        };
+        if let Some(p) = sel {
+            if let Some(path) = p.paths.first() {
+                line(buf, &mut y, "path", path);
+            }
+            let state = match (p.status, &p.state) {
+                (Some(s), Some(t)) => format!("{} · {t}", s.label()),
+                (Some(s), None) => s.label().to_string(),
+                (None, Some(t)) => t.clone(),
+                (None, None) => "–".to_string(),
+            };
+            line(buf, &mut y, "state", &state);
+            line(buf, &mut y, "open", &self.ov_open_text(p));
+            let f = Self::ov_findings_text(p);
+            line(buf, &mut y, "findings", if f.is_empty() { "none" } else { &f });
+        }
+        // Legende an den unteren Rand des Feldes
+        let ly = end.saturating_sub(2).max(y);
+        if ly < end {
+            let legend = finding_legend();
+            let mut cx = x;
+            for (i, (k, d)) in legend.iter().enumerate() {
+                let row = ly + (i / 2) as u16;
+                if i % 2 == 0 {
+                    cx = x;
+                } else {
+                    cx += 2;
+                }
+                if row >= end {
+                    break;
+                }
+                cx = put(buf, cx, row, k, 1, theme.finding(i));
+                cx = put(buf, cx + 1, row, d, (x as usize + w).saturating_sub(cx as usize + 1), theme.dim());
+            }
+            if ly + 1 < end {
+                let room = (x as usize + w).saturating_sub(cx as usize + 2);
+                if room >= crate::text::width(PLUS_LEGEND) {
+                    put(buf, cx + 2, ly + 1, PLUS_LEGEND, room, theme.dim());
+                }
+            }
+        }
+    }
+
+    /// Statische Ausgabe (`wb stats`): ohne Rahmen, höchstens STATS_ROWS Projekte, darunter „n of m“,
+    /// dann immer die Heatmap (Vertrag §16.4).
+    fn overview_draw_plain(&self, body: Rect, buf: &mut Buffer) {
+        let theme = self.theme;
+        let g = theme.glyphs();
+        let order = self.ov_order();
+        let shown_plain = order.len().min(crate::stats::STATS_ROWS);
+        let hint_row = order.len() > shown_plain;
+        let legend_below = heat_side_width(body.width) < 26;
+        let heat_h = (HEATMAP_ROWS + legend_below as u16).min(body.height);
+        let table_h = (2 + shown_plain.max(1) as u16 + hint_row as u16).min(body.height.saturating_sub(heat_h));
+        self.ov_table(buf, Rect::new(body.x, body.y, body.width, table_h), shown_plain, &order, 0);
 
         if hint_row {
-            let t = format!("{} von {} Projekten (nach Aktivität); `wb ui` zeigt alle", shown_plain, order.len());
+            let t = format!("{} of {} projects (by activity); `wb ui` shows all", shown_plain, order.len());
             let y = body.y + 1 + shown_plain as u16;
             put(buf, body.x + 1, y, &truncate(&t, (body.width as usize).saturating_sub(2), g.ellipsis), (body.width as usize).saturating_sub(2), theme.dim());
         }
         if heat_h == 0 {
             return;
         }
-        let used = if self.plain { 1 + shown_plain.max(1) as u16 + hint_row as u16 } else { order.len() as u16 + 1 };
+        let used = 1 + shown_plain.max(1) as u16 + hint_row as u16;
         let gap = table_h.saturating_sub(used).min(1);
         let hy = body.y + (used + gap).min(table_h);
         let hr = Rect::new(body.x + 1, hy, body.width.saturating_sub(2), HEATMAP_ROWS.min(body.height.saturating_sub(hy - body.y)));
         let weeks = heat_weeks(body.width);
         let (sum, right) = draw_heatmap(buf, hr, &self.series, &self.series, self.today, weeks, &theme);
         put_spans(buf, hr.x, hr.y, &heat_caption(&sum, weeks, &theme, hr.width as usize), hr.width as usize);
-        // rechts daneben: Legende und Auswahl
         let px = right + 3;
         let pw = (hr.x + hr.width).saturating_sub(px) as usize;
         if pw < 26 {
-            // schmal: Legende in einer Zeile unter der Karte
             let y = hr.y + HEATMAP_ROWS;
             if y < body.y + body.height {
                 draw_legend_row(buf, body.x + 1, y, hr.width as usize, &theme);
             }
+            return;
         }
-        if pw >= 26 {
-            put(buf, px, hr.y + 1, "Befunde", 7, theme.title());
-            let legend = finding_legend();
-            let mut x = px;
-            for (i, (k, d)) in legend.iter().enumerate() {
-                let (lx, ly) = if i < 2 { (px, hr.y + 2) } else { (px, hr.y + 3) };
-                if i == 0 || i == 2 {
-                    x = lx;
-                } else {
-                    x += 2;
-                }
-                x = put(buf, x, ly, k, 1, theme.finding(i));
-                x = put(buf, x + 1, ly, d, pw.saturating_sub((x - px) as usize + 1), theme.dim());
+        put(buf, px, hr.y + 1, "Findings", 8, theme.title());
+        let legend = finding_legend();
+        let mut x = px;
+        for (i, (k, d)) in legend.iter().enumerate() {
+            let ly = if i < 2 { hr.y + 2 } else { hr.y + 3 };
+            if i == 0 || i == 2 {
+                x = px;
+            } else {
+                x += 2;
             }
-            put(buf, px, hr.y + 4, &truncate(PLUS_LEGEND, pw, g.ellipsis), pw, theme.dim());
-            if let Some(p) = self.ov.sel.as_deref().filter(|_| !self.plain).and_then(|n| self.project(n)) {
-                let bef = match (p.findings.total(), p.findings.other) {
-                    (0, _) => String::new(),
-                    (t, 0) => format!("  ·  {t} {}", if t == 1 { "Befund" } else { "Befunde" }),
-                    (t, o) => format!("  ·  {t} {}, {o} andere", if t == 1 { "Befund" } else { "Befunde" }),
-                };
-                put(buf, px, hr.y + 5, &truncate(&format!("{} {}{bef}", g.arrow, p.name), pw, g.ellipsis), pw, theme.title());
-                if let Some(st) = &p.state {
-                    put(buf, px, hr.y + 6, &truncate(&format!("Stand   {st}"), pw, g.ellipsis), pw, theme.dim());
-                }
-                if let Some(path) = p.paths.first() {
-                    put(buf, px, hr.y + 7, &truncate(&format!("Pfad    {path}"), pw, g.ellipsis), pw, theme.dim());
-                }
-                // dieselbe Zahl wie die Spalte „Offen“ (alle offenen Punkte des Projekts), dahinter die
-                // erste Zeile des Offen-Abschnitts der Übersicht, auch ohne Aufzählung
-                let first = p.overview.as_deref().and_then(|o| self.doc(o)).and_then(|d| section_first_line(&d, SectionKind::Open));
-                let line = match (p.open_points, first) {
-                    (0, None) => "Offen   –".to_string(),
-                    (n, None) => format!("Offen   {n}"),
-                    (0, Some(f)) => format!("Offen   {f}"),
-                    (n, Some(f)) => format!("Offen   {n} · {f}"),
-                };
-                put(buf, px, hr.y + 8, &truncate(&line, pw, g.ellipsis), pw, theme.text());
-            }
+            x = put(buf, x, ly, k, 1, theme.finding(i));
+            x = put(buf, x + 1, ly, d, pw.saturating_sub((x - px) as usize + 1), theme.dim());
         }
+        put(buf, px, hr.y + 4, &truncate(PLUS_LEGEND, pw, g.ellipsis), pw, theme.dim());
     }
 }
 
@@ -456,13 +578,13 @@ pub(crate) fn heat_side_width(body_width: u16) -> usize {
 }
 
 /// Erklärung der Ziffer „+“ in den Befundspalten.
-const PLUS_LEGEND: &str = "+ = 10 und mehr";
+const PLUS_LEGEND: &str = "+ = 10 or more";
 
 /// Legende der Befundspalten in einer Zeile: lange Fassung, wenn sie passt, sonst kurz.
 fn draw_legend_row(buf: &mut Buffer, x: u16, y: u16, w: usize, theme: &crate::theme::Theme) {
     let legend = finding_legend();
-    let short = ["veraltet", "groß", "tote", "Waise"];
-    let full_w: usize = legend.iter().map(|(_, d)| 2 + crate::text::width(d)).sum::<usize>() + 3 * 3 + 3 + crate::text::width("+ ab 10");
+    let short = ["stale", "large", "dead", "orphan"];
+    let full_w: usize = legend.iter().map(|(_, d)| 2 + crate::text::width(d)).sum::<usize>() + 3 * 3 + 3 + crate::text::width("+ from 10");
     let use_full = full_w <= w;
     let mut cx = x;
     for (i, (k, d)) in legend.iter().enumerate() {
@@ -473,10 +595,10 @@ fn draw_legend_row(buf: &mut Buffer, x: u16, y: u16, w: usize, theme: &crate::th
         cx = put(buf, cx, y, k, 1, theme.finding(i));
         cx = put(buf, cx + 1, y, d, (x as usize + w).saturating_sub(cx as usize + 1), theme.dim());
     }
-    // „+“ ab 10 erklären, solange Platz bleibt
+    // „+“ ab 10 erklären („+ from 10“), solange Platz bleibt
     let rest = (x as usize + w).saturating_sub(cx as usize);
-    if rest >= 3 + crate::text::width("+ ab 10") {
+    if rest >= 3 + crate::text::width("+ from 10") {
         cx = put(buf, cx, y, " · ", 3, theme.dim());
-        put(buf, cx, y, "+ ab 10", 7, theme.dim());
+        put(buf, cx, y, "+ from 10", 9, theme.dim());
     }
 }

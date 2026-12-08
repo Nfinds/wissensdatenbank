@@ -20,7 +20,12 @@ fn main() -> std::io::Result<()> {
     let vault = Vault::open(OpenOptions::new(&a[0]).index_dir(&a[1]).read_only(true).create_index(true))
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     vault.sync().map_err(|e| std::io::Error::other(e.to_string()))?;
-    let src = CoreSource::new(&vault);
+    // WB_TODAY (YYYY-MM-DD) pins "today", so ages and the heatmap do not drift with the calendar.
+    let today = std::env::var("WB_TODAY").ok().and_then(|t| wb_tui::model::Date::parse(&t));
+    let src = match today {
+        Some(d) => CoreSource::with_today(&vault, d),
+        None => CoreSource::new(&vault),
+    };
     let out = std::path::Path::new(&a[2]);
     std::fs::create_dir_all(out)?;
 

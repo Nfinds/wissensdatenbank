@@ -23,10 +23,10 @@ fn findings_head_stays_from_80_columns() {
     let app = App::new(&src, Theme::mono());
     for w in [80u16, 100, 120] {
         let t = text_of(&app, w, 30);
-        let head = t.lines().find(|l| l.contains("Projekt") && l.contains("12 Wochen") || l.contains("Projekt") && l.contains("Alter")).unwrap_or_else(|| panic!("Kopfzeile fehlt bei {w}:\n{t}"));
-        assert!(head.contains("V G T W"), "Befundspalten fehlen im Kopf bei {w}: {head:?}");
+        let head = t.lines().find(|l| l.contains("Project") && l.contains("12 weeks") || l.contains("Project") && l.contains("Age")).unwrap_or_else(|| panic!("Kopfzeile fehlt bei {w}:\n{t}"));
+        assert!(head.contains("S L D O"), "Befundspalten fehlen im Kopf bei {w}: {head:?}");
         let s = stats::render(&src, w, false);
-        let head = s.lines().find(|l| l.contains("Projekt") && l.contains("V G T W"));
+        let head = s.lines().find(|l| l.contains("Project") && l.contains("S L D O"));
         assert!(head.is_some(), "stats {w}: Befundspalten fehlen:\n{s}");
     }
 }
@@ -75,12 +75,12 @@ fn stats_width_is_bounded_and_complete_for_any_project_count() {
             for l in t.lines() {
                 assert!(UnicodeWidthStr::width(l) <= bound, "n={n} w={w}: Zeile über {bound}: {l:?}");
             }
-            assert!(t.contains("Aktivität") && t.contains("Mo") && t.contains("So"), "n={n} w={w}: Heatmap fehlt:\n{t}");
-            assert!(t.contains("veraltet") && t.contains("Waise"), "n={n} w={w}: Legende fehlt:\n{t}");
+            assert!(t.contains("Activity") && t.contains("Mo") && t.contains("Su"), "n={n} w={w}: Heatmap fehlt:\n{t}");
+            assert!(t.contains("stale") && t.contains("orphan"), "n={n} w={w}: Legende fehlt:\n{t}");
             if total > stats::STATS_ROWS {
-                assert!(t.contains(&format!("{} von {total}", stats::STATS_ROWS)), "n={n} w={w}: „n von m“ fehlt:\n{t}");
+                assert!(t.contains(&format!("{} of {total}", stats::STATS_ROWS)), "n={n} w={w}: „n von m“ fehlt:\n{t}");
             } else {
-                assert!(!t.contains(" von ") || t.contains("Projekten sind"), "n={n} w={w}: unnötiger Kürzungshinweis:\n{t}");
+                assert!(!t.contains(" of ") || t.contains("projects are"), "n={n} w={w}: unnötiger Kürzungshinweis:\n{t}");
             }
         }
         // kleinere Werte verhalten sich wie 40, größere wie 240
@@ -103,7 +103,7 @@ fn ctrl_c_quits_in_every_state() {
         let mut app = snapshot::scenario(&src, name, Theme::mono()).unwrap();
         let _ = snapshot::render_app(&app, 100, 30);
         app.press("F5");
-        assert!(text_of(&app, 100, 30).contains("Tasten"), "{name}: Hilfe offen");
+        assert!(text_of(&app, 100, 30).contains("Keys"), "{name}: Hilfe offen");
         app.handle_key(key(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(app.quit, "{name}: Strg-C beendet auch bei offener Hilfe");
         // zu kleines Fenster
@@ -139,17 +139,17 @@ fn footer_and_help_name_only_working_keys() {
     let mut app = snapshot::scenario(&src, "search", Theme::mono()).unwrap();
     let t = text_of(&app, 100, 30);
     let foot = t.lines().last().unwrap().to_string();
-    assert!(foot.contains("F5") && foot.contains("Strg-C"), "Suche: Fuß {foot:?}");
-    assert!(!foot.contains("? Hilfe") && !foot.contains("q Ende"), "Suche: Fuß nennt tote Tasten {foot:?}");
+    assert!(foot.contains("F5") && foot.contains("Ctrl-C"), "Suche: Fuß {foot:?}");
+    assert!(!foot.contains("? help") && !foot.contains("q quit"), "Suche: Fuß nennt tote Tasten {foot:?}");
     app.press("F5");
     let h = text_of(&app, 100, 30);
-    assert!(h.contains("Strg-C") && !h.contains("Sortierung"), "Suche: Hilfe:\n{h}");
+    assert!(h.contains("Ctrl-C") && !h.contains("change sort"), "Suche: Hilfe:\n{h}");
     app.press("Esc");
     // Projektkarte: kein `S`
     let mut app = snapshot::scenario(&src, "project", Theme::mono()).unwrap();
     app.press("?");
     let h = text_of(&app, 100, 30);
-    assert!(h.contains("Sortierung wechseln") && !h.contains("umkehren"), "Projekt: Hilfe nennt S:\n{h}");
+    assert!(h.contains("change sort") && !h.contains("reverse sort"), "Projekt: Hilfe nennt S:\n{h}");
     // Graph: Enter nur mit gewähltem Knoten
     let mut app = snapshot::scenario(&src, "graph-notes", Theme::mono()).unwrap();
     let foot = text_of(&app, 120, 30).lines().last().unwrap().to_string();
@@ -176,13 +176,13 @@ fn help_is_fully_reachable_at_60x16() {
             app.press("PgDn");
             seen.push_str(&text_of(&app, 60, 16));
         }
-        assert!(seen.contains("beenden"), "{name}: letzte Hilfezeile nie sichtbar:\n{seen}");
-        assert!(seen.contains("Tasten"));
+        assert!(seen.contains("also Ctrl-C") || seen.contains("Ctrl-C          quit ("), "{name}: letzte Hilfezeile nie sichtbar:\n{seen}");
+        assert!(seen.contains("Keys"));
         for l in seen.lines() {
             assert!(UnicodeWidthStr::width(l) <= 60);
         }
         app.press("Esc");
-        assert!(!text_of(&app, 60, 16).contains("Tasten"), "{name}: Esc schließt die Hilfe");
+        assert!(!text_of(&app, 60, 16).contains("Keys"), "{name}: Esc schließt die Hilfe");
     }
 }
 
@@ -194,12 +194,12 @@ fn empty_data_shows_sensible_texts() {
         app.press(k);
         let t = text_of(&app, 100, 30);
         assert!(!t.contains("1/0"), "Ansicht {k}: Position 1/0:\n{t}");
-        assert!(!t.contains("  · 0 Notizen") && !t.contains(" hat 0 Nachbarn"), "Ansicht {k}: Kernaussage mit leerem Namen:\n{t}");
+        assert!(!t.contains("  · 0 notes") && !t.contains(" has 0 neighbours"), "Ansicht {k}: Kernaussage mit leerem Namen:\n{t}");
     }
     app.press("F1");
-    assert!(text_of(&app, 100, 30).contains("Noch keine Projekte"));
+    assert!(text_of(&app, 100, 30).contains("No projects yet"));
     let s = stats::render(&src, 80, false);
-    assert!(s.contains("Noch keine Projekte"), "{s}");
+    assert!(s.contains("No projects yet"), "{s}");
 }
 
 // ---- §16.7 / N7, N8 ----

@@ -146,7 +146,7 @@ fn stats_is_static_and_fits() {
         for l in t.lines() {
             assert!(UnicodeWidthStr::width(l) <= w as usize, "stats {w}: {l:?}");
         }
-        assert!(t.contains("Projekte") && t.contains("Aktivität"));
+        assert!(t.contains("projects") && t.contains("Activity"));
         assert_eq!(t, stats::render(&src, w, false), "deterministisch");
     }
     assert!(stats::render(&src, 80, true).contains('\x1b'));
