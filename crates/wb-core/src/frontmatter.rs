@@ -177,7 +177,39 @@ pub fn parse_block(lines: &[&str], first_line: u32) -> Frontmatter {
                 let lt = l.trim_start();
                 if lt.starts_with("- ") || lt == "-" {
                     items.push(parse_scalar(strip_comment(lt[1..].trim()), lno + (j - i) as u32, &mut fm.problems));
-                } else if (l.starts_with(' ') || l.starts_with('\t')) && !lt.is_empty() {
+                } else if lt.is_empty() {
+                    // Leerzeilen innerhalb einer Blockliste / eines verschachtelten Blocks überspringen,
+                    // wenn danach noch eingerückte Zeilen oder Listeneinträge folgen.
+                    let next_nonblank = lines[j + 1..].iter().find(|x| !x.trim().is_empty());
+                    let continues = next_nonblank.is_some_and(|nx| {
+                        let nt = nx.trim_start();
+                        nt.starts_with("- ")
+                            || nt == "-"
+                            || ((nx.starts_with(' ') || nx.starts_with('\t')) && !nt.is_empty())
+                    });
+                    if !continues {
+                        break;
+                    }
+                } else if lt.starts_with('#') {
+                    // Eingerückte Kommentare in Blocklisten überspringen, ohne auf Raw zurückzufallen;
+                    // nicht eingerückte Kommentare nur, wenn danach weitere Listeneinträge folgen.
+                    let indented = l.starts_with(' ') || l.starts_with('\t');
+                    if !indented {
+                        let next_item = lines[j + 1..]
+                            .iter()
+                            .find(|x| {
+                                let xt = x.trim_start();
+                                !xt.is_empty() && !xt.starts_with('#')
+                            })
+                            .is_some_and(|nx| {
+                                let nt = nx.trim_start();
+                                nt.starts_with("- ") || nt == "-"
+                            });
+                        if !next_item {
+                            break;
+                        }
+                    }
+                } else if l.starts_with(' ') || l.starts_with('\t') {
                     nested.push(l.to_string());
                 } else {
                     break;
@@ -205,8 +237,27 @@ pub fn parse_block(lines: &[&str], first_line: u32) -> Frontmatter {
             i = j;
             FmValue::Raw(raw_lines.join("\n"))
         } else if rest_t.starts_with('[') {
-            i += 1;
-            FmValue::List(parse_inline_list(rest_t, lno, &mut fm.problems))
+            // Mehrzeilige Flow-Listen `[...\n ... \n]` bis zum schließenden `]` einsammeln.
+            let mut combined = rest_t.to_string();
+            let mut j = i + 1;
+            while has_unclosed_bracket(&combined) && j < lines.len() {
+                let next_line = lines[j];
+                if !next_line.starts_with([' ', '\t']) && split_key(next_line).is_some() {
+                    break;
+                }
+                raw_lines.push(next_line.to_string());
+                let nt = next_line.trim();
+                if !nt.is_empty() && !nt.starts_with('#') {
+                    let stripped = strip_comment(nt);
+                    if !stripped.is_empty() {
+                        combined.push(' ');
+                        combined.push_str(stripped);
+                    }
+                }
+                j += 1;
+            }
+            i = j;
+            FmValue::List(parse_inline_list(&combined, lno, &mut fm.problems))
         } else {
             i += 1;
             FmValue::Scalar(parse_scalar(rest_t, lno, &mut fm.problems))
@@ -249,20 +300,62 @@ fn split_key(line: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Entfernt einen Kommentar ` # …` außerhalb von Anführungszeichen.
+/// Entfernt einen Kommentar ` # …` außerhalb von Anführungszeichen (beachtet `\"` und `''`).
 fn strip_comment(s: &str) -> &str {
     let bytes = s.as_bytes();
     let mut q: Option<u8> = None;
-    for (i, &b) in bytes.iter().enumerate() {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
         match q {
+            Some(b'"') if b == b'\\' => {
+                i += 2;
+                continue;
+            }
+            Some(b'\'') if b == b'\'' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                    i += 2;
+                    continue;
+                }
+                q = None;
+            }
             Some(c) if b == c => q = None,
             Some(_) => {}
             None if b == b'"' || b == b'\'' => q = Some(b),
             None if b == b'#' && i > 0 && (bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') => return s[..i].trim_end(),
             None => {}
         }
+        i += 1;
     }
     s
+}
+
+/// Prüft, ob eine Flow-Liste `[` noch kein zugehöriges `]` außerhalb von Anführungszeichen hat.
+fn has_unclosed_bracket(s: &str) -> bool {
+    let mut depth = 0i32;
+    let mut q: Option<char> = None;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match q {
+            Some('"') if c == '\\' => {
+                let _ = chars.next();
+            }
+            Some('\'') if c == '\'' => {
+                if chars.peek() == Some(&'\'') {
+                    let _ = chars.next();
+                } else {
+                    q = None;
+                }
+            }
+            Some(qc) if c == qc => q = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => q = Some(c),
+            None if c == '[' => depth += 1,
+            None if c == ']' => depth -= 1,
+            None => {}
+        }
+    }
+    depth > 0
 }
 
 fn parse_scalar(s: &str, line: u32, problems: &mut Vec<FmProblem>) -> String {
@@ -318,8 +411,23 @@ fn parse_inline_list(s: &str, line: u32, problems: &mut Vec<FmProblem>) -> Vec<S
     let mut items = Vec::new();
     let mut cur = String::new();
     let mut q: Option<char> = None;
-    for c in inner.chars() {
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
         match q {
+            Some('"') if c == '\\' => {
+                cur.push(c);
+                if let Some(next) = chars.next() {
+                    cur.push(next);
+                }
+            }
+            Some('\'') if c == '\'' => {
+                cur.push(c);
+                if chars.peek() == Some(&'\'') {
+                    cur.push(chars.next().unwrap());
+                } else {
+                    q = None;
+                }
+            }
             Some(qc) if c == qc => {
                 q = None;
                 cur.push(c);
@@ -382,6 +490,22 @@ fn render_list_item(s: &str) -> String {
     } else {
         s.to_string()
     }
+}
+
+/// Parst einen Rohwert für `wb fm --set k=v`: `[...]` wird als Liste gelesen, alles andere als Skalar.
+pub(crate) fn parse_set_value(raw: &str) -> FmValue {
+    let t = raw.trim();
+    if t.starts_with('[') && t.ends_with(']') {
+        let mut ignored = Vec::new();
+        FmValue::List(parse_inline_list(t, 1, &mut ignored))
+    } else {
+        FmValue::Scalar(t.to_string())
+    }
+}
+
+/// Rendert eine Liste als YAML-Inline-Liste `[a, "b: c"]`.
+pub(crate) fn render_inline_list_yaml(items: &[String]) -> String {
+    format!("[{}]", items.iter().map(|s| render_list_item(s)).collect::<Vec<_>>().join(", "))
 }
 
 impl Frontmatter {
@@ -473,11 +597,18 @@ impl Frontmatter {
     }
 }
 
-/// Ersetzt (oder ergänzt) das Frontmatter eines Textes; der Inhalt bleibt bytegleich.
+/// Ersetzt (oder ergänzt) das Frontmatter eines Textes; der Inhalt bleibt bytegleich
+/// und das Zeilenende (`CRLF` bzw. `LF`) der Datei bleibt erhalten.
 pub fn replace_in_text(text: &str, fm: &Frontmatter) -> String {
     let sp = split(text);
     let body = &text[sp.body_offset..];
-    format!("{}{}", fm.to_yaml(), body)
+    let yaml = fm.to_yaml();
+    if text.contains("\r\n") {
+        let yaml_crlf = yaml.replace("\r\n", "\n").replace('\n', "\r\n");
+        format!("{yaml_crlf}{body}")
+    } else {
+        format!("{yaml}{body}")
+    }
 }
 
 #[cfg(test)]
@@ -521,5 +652,34 @@ mod tests {
         let codes: Vec<_> = fm.problems.iter().map(|p| p.code.as_str()).collect();
         assert_eq!(codes, ["fm-duplicate-key", "fm-invalid-line"]);
         assert_eq!(sp.body_line, 6);
+    }
+
+    #[test]
+    fn block_list_comments_blank_lines_escapes_multiline_and_crlf() {
+        let t = "---\n\
+tags:\n  # erster Kommentar\n  - rust\n\n  # zweiter Kommentar\n  - \"sqlite # db\" # Inline-Kommentar\n\
+summary: \"Er sagte \\\"Hallo # Welt\\\"\" # echt\n\
+aliases: [\"a, \\\"b, c\\\"\", \"d\"]\n\
+paths: [\n  # Pfadliste\n  \"G:/A\",\n  \"G:/B\", # Kommentar\n]\n\
+status: active\n\
+---\n# Titel\n";
+        let sp = split(t);
+        let fm = sp.state.frontmatter().unwrap();
+        assert!(fm.problems.is_empty(), "{:?}", fm.problems);
+        assert_eq!(fm.get_list("tags"), ["rust", "sqlite # db"]);
+        assert_eq!(fm.get_str("summary"), Some("Er sagte \"Hallo # Welt\""));
+        assert_eq!(fm.get_list("aliases"), ["a, \"b, c\"", "d"]);
+        assert_eq!(fm.get_list("paths"), ["G:/A", "G:/B"]);
+        assert_eq!(fm.get_str("status"), Some("active"));
+        // Unveränderter Roundtrip erhält Kommentare und Leerzeilen
+        assert_eq!(replace_in_text(t, fm), t);
+
+        // CRLF bleibt beim Ersetzen erhalten (kein gemischtes LF/CRLF)
+        let crlf = "---\r\ntype: topic\r\nstatus: active\r\n---\r\n# Titel\r\nText.\r\n";
+        let mut fm2 = split(crlf).state.frontmatter().unwrap().clone();
+        fm2.set("status", FmValue::Scalar("done".into()));
+        let out = replace_in_text(crlf, &fm2);
+        assert_eq!(out, "---\r\ntype: topic\r\nstatus: done\r\n---\r\n# Titel\r\nText.\r\n");
+        assert!(!out.replace("\r\n", "").contains('\n'));
     }
 }

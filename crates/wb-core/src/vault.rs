@@ -12,8 +12,13 @@ pub struct OpenOptions {
     pub root: PathBuf,
     /// Indexordner. `None` → `<root>/.wb/`.
     pub index_dir: Option<PathBuf>,
-    /// Nur lesen: kein Schreibbefehl an Notizen; der Index muss außerhalb des Vaults liegen.
+    /// Nur lesen: kein Schreibbefehl an Notizen; der Index muss außerhalb des Vaults liegen
+    /// (Ausnahme: zusammen mit `no_sync` darf ein bereits abgeglichener Index im Vault
+    /// schreibgeschützt und unveränderlich geöffnet werden).
     pub read_only: bool,
+    /// Kein Sync geplant (z. B. `--no-sync`): erlaubt zusammen mit `read_only` das
+    /// unveränderliche Öffnen eines vorhandenen Vault-Index ohne `-shm`-Schreibzugriff.
+    pub no_sync: bool,
     /// Indexordner anlegen, falls er fehlt. Ohne diese Angabe wird `<root>/.wb/` nie
     /// stillschweigend angelegt (Schutz fremder Ordner, z. B. des alten Wikis).
     pub create_index: bool,
@@ -24,7 +29,7 @@ pub struct OpenOptions {
 
 impl OpenOptions {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        OpenOptions { root: root.into(), index_dir: None, read_only: false, create_index: false, discard_broken: false }
+        OpenOptions { root: root.into(), index_dir: None, read_only: false, no_sync: false, create_index: false, discard_broken: false }
     }
     pub fn index_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.index_dir = Some(dir.into());
@@ -32,6 +37,10 @@ impl OpenOptions {
     }
     pub fn read_only(mut self, yes: bool) -> Self {
         self.read_only = yes;
+        self
+    }
+    pub fn no_sync(mut self, yes: bool) -> Self {
+        self.no_sync = yes;
         self
     }
     pub fn create_index(mut self, yes: bool) -> Self {
@@ -127,9 +136,21 @@ impl Vault {
         crate::query::find_section(note, spec)
     }
 
-    /// Projekte (Ordner unter `Projects/`) mit Kennzahlen, nach Name sortiert.
+    /// Projekte (Ordner unter `Projects/`) mit Kennzahlen, nach Name sortiert (deterministisch ohne Altersregel).
     pub fn projects(&self) -> Result<Vec<ProjectInfo>> {
-        crate::query::projects(self)
+        crate::query::projects_as_of(self, None)
+    }
+
+    /// Projekte mit Kennzahlen und Befunden zum Bezugsdatum `today` (`JJJJ-MM-TT`);
+    /// `None` überspringt Altersregeln (`stale`, `expired`) für deterministische Ausgaben.
+    pub fn projects_as_of(&self, today: Option<&str>) -> Result<Vec<ProjectInfo>> {
+        crate::query::projects_as_of(self, today)
+    }
+
+    /// Bitmaske der Abschnittsarten (`SectionKind::bit`: S=1, O=2, D=4, L=8, E=16, R=32, Paths=64, Topics=128)
+    /// je Notizpfad (`NotePath::as_str()`) in einem Projekt direkt aus dem Index (ohne Platten-I/O).
+    pub fn section_kind_masks(&self, project: &str) -> Result<std::collections::HashMap<String, u8>> {
+        crate::query::section_kind_masks(self, project)
     }
 
     /// Passagensuche.
@@ -148,9 +169,82 @@ impl Vault {
         crate::query::all_links(self)
     }
 
+    /// Fehlerhafte, mehrdeutige oder ankerlose ausgehende Links einer Notiz.
+    pub fn dead_links_for_note(&self, path: &NotePath) -> Result<Vec<DeadLinkInfo>> {
+        crate::query::dead_links_for_note(self, path)
+    }
+
+    /// Vollständigen Wissensgraphen (`petgraph::DiGraph`) aus dem Index laden.
+    pub fn note_graph(&self) -> Result<crate::graph::NoteGraph> {
+        crate::graph::NoteGraph::load(&self.db.conn)
+    }
+
+    /// 1–3-Hop-Ego-Graph um eine Notiz in Richtung `dir`.
+    pub fn ego_graph(&self, path: &NotePath, depth: u8, dir: crate::graph::LinkDir) -> Result<crate::graph::EgoGraph> {
+        let id = crate::graph::note_id_by_path(&self.db.conn, path)?;
+        crate::graph::ego_graph(&self.db.conn, id, depth, dir)
+    }
+
+    /// Deterministischer kürzester Pfad zwischen zwei Notizen (gerichtet oder ungerichtet).
+    pub fn shortest_path(&self, src: &NotePath, dst: &NotePath, undirected: bool) -> Result<Option<Vec<crate::graph::GraphNode>>> {
+        let src_id = crate::graph::note_id_by_path(&self.db.conn, src)?;
+        let dst_id = crate::graph::note_id_by_path(&self.db.conn, dst)?;
+        crate::graph::shortest_path(&self.db.conn, src_id, dst_id, undirected)
+    }
+
+    /// Deterministischer PageRank über alle Nicht-Journal-Notizen samt Cross-Project-Brückenwert.
+    pub fn pagerank(&self, project_filter: Option<&str>, damping: f64, iters: usize) -> Result<Vec<crate::graph::RankEntry>> {
+        crate::graph::pagerank(&self.db.conn, project_filter, damping, iters)
+    }
+
+    /// Von keiner `00 Overview.md` gerichtet erreichbare Zusammenhangskomponenten (Inseln / Zyklen).
+    pub fn islands(&self, project_filter: Option<&str>) -> Result<Vec<crate::graph::IslandComponent>> {
+        crate::graph::islands(&self.db.conn, project_filter)
+    }
+
+    /// Unverlinkte Text-Erwähnungen von Notiztiteln/Aliasen außerhalb von Code und bestehenden Links.
+    pub fn unlinked_mentions(
+        &self,
+        target: Option<&NotePath>,
+        project_filter: Option<&str>,
+    ) -> Result<Vec<crate::graph::UnlinkedMention>> {
+        let target_id = match target {
+            Some(p) => Some(crate::graph::note_id_by_path(&self.db.conn, p)?),
+            None => None,
+        };
+        crate::graph::unlinked_mentions(&self.db.conn, &self.root, target_id, project_filter)
+    }
+
+    /// Deterministische verwandte Notizen (TF-IDF-Kosinus + Co-Citation/Coupling-Jaccard + 2-Hop-Nähe).
+    pub fn related_notes(&self, path: &NotePath, limit: usize) -> Result<Vec<crate::graph::RelatedHit>> {
+        let id = crate::graph::note_id_by_path(&self.db.conn, path)?;
+        crate::graph::related_notes(&self.db.conn, id, limit)
+    }
+
+    /// Projektnamen (inkl. eindeutiger Präfixe und Übersichts-Aliase) gegen den Index auflösen.
+    pub fn resolve_project(&self, name: &str) -> Result<String> {
+        crate::query::resolve_project_name(&self.db.conn, name, false)
+    }
+
+    /// Zeitliche Übersicht aus Journaleinträgen und Notizständen (neueste zuerst).
+    pub fn recent_activity(&self, f: &RecentFilter) -> Result<RecentResult> {
+        crate::query::recent_activity(self, f)
+    }
+
+    /// Gefilterte und sortierte Notizliste (`wb list` / `wb ls`).
+    pub fn list_notes(&self, f: &ListFilter) -> Result<ListResult> {
+        crate::query::list_notes(self, f)
+    }
+
     /// Prüfregeln (Befunde nach Pfad, Zeile, Code sortiert).
     pub fn check(&self, opts: &CheckOptions) -> Result<Vec<Finding>> {
         crate::check::check(self, opts)
+    }
+
+    /// Alle Standard-Befunde eines Projekts zum Bezugsdatum `today` (nutzt den Index-Zwischenspeicher).
+    pub fn project_findings(&self, project: &str, today: Option<&str>) -> Result<Vec<Finding>> {
+        let all = crate::check::all_findings_as_of(self, today)?;
+        Ok(all.iter().filter(|f| f.path.project() == Some(project)).cloned().collect())
     }
 
     /// Journalzeilen, neueste zuerst.
@@ -163,9 +257,15 @@ impl Vault {
         crate::query::activity(self, f)
     }
 
-    /// Einstieg für ein Projekt (Name oder Arbeitsordner).
+    /// Einstieg für ein Projekt (Name oder Arbeitsordner), deterministisch ohne Altersregel.
     pub fn context(&self, target: &ContextTarget) -> Result<ProjectContext> {
-        crate::query::context(self, target)
+        crate::query::context_as_of(self, target, None)
+    }
+
+    /// Einstieg für ein Projekt mit Befunden zum Bezugsdatum `today` (`JJJJ-MM-TT`);
+    /// `None` überspringt Altersregeln (`stale`, `expired`).
+    pub fn context_as_of(&self, target: &ContextTarget, today: Option<&str>) -> Result<ProjectContext> {
+        crate::query::context_as_of(self, target, today)
     }
 
     /// Notiz atomar schreiben (temporäre Datei + Umbenennen). Verweigert im Nur-Lese-Modus.
@@ -196,9 +296,26 @@ impl Vault {
         crate::write::move_note(self, from, to)
     }
 
+    /// Wie [`Vault::move_note`], zusätzlich mit `--dry-run` (Unified-Diff-Vorschau) und `--no-git`.
+    pub fn move_note_with(&self, req: &MoveNote) -> Result<MoveReport> {
+        crate::write::move_note_with(self, req)
+    }
+
     /// Notiz schnell markieren (`--stale`, `--superseded`, `--clear`), ohne den Inhalt umzuschreiben.
     pub fn flag_note(&self, f: &FlagNote) -> Result<FlagReport> {
         crate::write::flag_note(self, f)
+    }
+
+    /// Notiz oder Abschnitt sicher und atomar patchen (`--replace`, `--append`, `--prepend`,
+    /// `--str-replace`), mit `--expect-hash`, `--touch`, `--dry-run` und Geheimnis-Gate.
+    pub fn patch_note(&self, p: &PatchNote) -> Result<PatchReport> {
+        crate::write::patch_note(self, p)
+    }
+
+    /// Frontmatter verlustfrei lesen (`--get`) oder bearbeiten (`--set`, `--unset`, `--touch`,
+    /// `--dry-run`), mit Geheimnis-Gate und selektivem Git-Commit.
+    pub fn edit_frontmatter(&self, req: &FmEdit) -> Result<FmReport> {
+        crate::write::edit_frontmatter(self, req)
     }
 
     /// Absoluter Dateipfad einer Notiz.

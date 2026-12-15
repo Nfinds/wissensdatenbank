@@ -899,7 +899,7 @@ fn log_appends_lines_and_concurrent_writers_lose_nothing() {
     fx.write("Journal/2026-11.md", "- 2026-11-01 alt ohne Zeilenende");
     let v = fx.synced();
     let w = v
-        .append_journal(&NewJournalEntry { text: "Mehrzeilig\n gesammelt".into(), note: Some("projects/l/00 overview".into()), date: Some("2026-11-09".into()), time: None })
+        .append_journal(&NewJournalEntry { text: "Mehrzeilig\n gesammelt".into(), note: Some("projects/l/00 overview".into()), date: Some("2026-11-09".into()), time: None, ..Default::default() })
         .unwrap();
     assert_eq!(w.file.as_str(), "Journal/2026-11.md");
     assert_eq!(w.line, 2);
@@ -1029,4 +1029,837 @@ fn mv_accepts_absolute_source_path() {
     let abs = fx.vault.join("Projects").join("M").join("Andere.md");
     let r = v.move_note(&abs.to_string_lossy(), "Umbenannt").unwrap();
     assert_eq!(r.to.as_str(), "Projects/M/Umbenannt.md");
+}
+
+#[test]
+fn schema_v3_metadata_tags_markdown_links_project_status_and_context_dedup() {
+    let fx = Fx::new();
+    fx.write(
+        "Projects/P/00 Overview.md",
+        "---\ntype: overview\nstatus: paused\nchecked_on: 2026-11-01\n---\n# P\n\n## Stand\n\nHauptstand.\n\n### Details\n\nDetailzeile.\n\n## Themen\n\n- [[Thema]]\n",
+    );
+    fx.write(
+        "Projects/P/Thema.md",
+        "---\ntype: topic\nstatus: active\nchecked_on: 2026-11-09\nflagged_stale: 2026-12-01\nflagged_reason: Alt\nvolatility: high\nexpires_on: 2027-01-01\npinned: true\ntags: [Rust, \"#SQLite\"]\nsource_url: https://example.org/x\npublished_on: 2026-10-01\n---\n# Thema\n\n## Stand\n\n### Unterpunkt\n\nQuarkspiegel im [Ueberblick](./00%20Overview.md#Stand) und [Kaputt](./00%20Overview.md#Fehlt) und [Extern](https://example.org) und [Bild](a.png).\n",
+    );
+    fx.write(
+        "Projects/P/Sub/00 Overview.md",
+        "---\ntype: topic\nchecked_on: 2026-11-01\n---\n# Verschachtelt\n\nKein Projekt-Overview.\n",
+    );
+    let v = fx.synced();
+
+    // Verschachtelte `00 Overview.md` ist kein Overview und überschreibt project_status nicht
+    let m = v.meta(&NotePath::new("Projects/P/Thema.md")).unwrap();
+    assert_eq!(m.flagged_stale.as_deref(), Some("2026-12-01"));
+    assert_eq!(m.flagged_reason.as_deref(), Some("Alt"));
+    assert_eq!(m.volatility.as_deref(), Some("high"));
+    assert_eq!(m.expires_on.as_deref(), Some("2027-01-01"));
+    assert!(m.pinned);
+    assert_eq!(m.tags, ["rust", "sqlite"]);
+    assert_eq!(m.source_url.as_deref(), Some("https://example.org/x"));
+    assert_eq!(m.published_on.as_deref(), Some("2026-10-01"));
+    assert_eq!(m.project_status, Some(NoteStatus::Paused));
+
+    // SearchHit trägt breadcrumb + Vertrauensmetadaten
+    let r = v.search(&q("Quarkspiegel")).unwrap();
+    assert_eq!(r.hits.len(), 1);
+    assert_eq!(r.hits[0].breadcrumb, "Thema > Stand > Unterpunkt");
+    assert_eq!(r.hits[0].flagged_stale.as_deref(), Some("2026-12-01"));
+    assert_eq!(r.hits[0].flagged_reason.as_deref(), Some("Alt"));
+    assert_eq!(r.hits[0].project_status, Some(NoteStatus::Paused));
+
+    // Lokale Markdown-Links wurden aufgelöst (externe URL & .png ignoriert)
+    let links = v.links(&NotePath::new("Projects/P/Thema.md")).unwrap();
+    assert_eq!(links.outgoing.len(), 2, "{:?}", links.outgoing);
+    assert!(links.outgoing.iter().all(|l| matches!(&l.status, LinkStatus::Ok(p) if p.as_str() == "Projects/P/00 Overview.md")));
+    // Schema-v3-Spalten in SQLite direkt prüfen (syntax, heading_ok, src_section_id, context, sections.parent_id/breadcrumb)
+    {
+        struct LinkRow {
+            heading: Option<String>,
+            syntax: String,
+            heading_ok: i64,
+            src_section_id: Option<i64>,
+            context: String,
+        }
+        let conn = rusqlite::Connection::open(fx.index.join("index.db")).unwrap();
+        let rows: Vec<LinkRow> = conn
+            .prepare(
+                "SELECT l.heading, l.syntax, l.heading_ok, l.src_section_id, l.context
+                 FROM links l JOIN notes n ON n.id = l.src
+                 WHERE n.path = 'Projects/P/Thema.md' ORDER BY l.id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok(LinkRow { heading: r.get(0)?, syntax: r.get(1)?, heading_ok: r.get(2)?, src_section_id: r.get(3)?, context: r.get(4)? })
+            })
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].heading.as_deref(), rows[0].syntax.as_str(), rows[0].heading_ok), (Some("Stand"), "markdown", 1));
+        assert_eq!((rows[1].heading.as_deref(), rows[1].syntax.as_str(), rows[1].heading_ok), (Some("Fehlt"), "markdown", 0));
+        assert!(rows[0].src_section_id.is_some() && rows[0].context.contains("Quarkspiegel"));
+        let (parent_id, crumb): (Option<i64>, String) = conn
+            .query_row(
+                "SELECT s.parent_id, s.breadcrumb FROM sections s JOIN notes n ON n.id = s.note_id
+                 WHERE n.path = 'Projects/P/Thema.md' AND s.title = 'Unterpunkt'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(parent_id.is_some());
+        assert_eq!(crumb, "Thema > Stand > Unterpunkt");
+    }
+
+    // Context dedupliziert geerbten Unterabschnitt `### Details` unter `## Stand`
+    let ctx = v.context(&ContextTarget::Project("P".into())).unwrap();
+    assert_eq!(ctx.state.len(), 1, "### Details darf nicht doppelt erscheinen: {:?}", ctx.state);
+    assert!(ctx.state[0].text.contains("Detailzeile."));
+
+    // FlagNote::replaced_by schreibt superseded_by ins Frontmatter und den Index
+    v.flag_note(&FlagNote {
+        note: "Projects/P/Thema".into(),
+        stale: false,
+        superseded: true,
+        clear: false,
+        reason: Some("Ersetzt".into()),
+        replaced_by: Some("Projects/P/00 Overview".into()),
+        date: Some("2026-12-10".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let m2 = v.meta(&NotePath::new("Projects/P/Thema.md")).unwrap();
+    assert_eq!(m2.status_kind(), Some(NoteStatus::Superseded));
+    assert_eq!(m2.superseded_by.as_deref(), Some("Projects/P/00 Overview"));
+    assert_eq!(m2.flagged_stale, None);
+
+    // Projektstatus-Änderung propagiert beim inkrementellen Sync
+    fx.write("Projects/P/00 Overview.md", "---\ntype: overview\nstatus: active\nchecked_on: 2026-11-01\n---\n# P\n\n## Stand\n\nAktiv.\n");
+    v.sync().unwrap();
+    assert_eq!(v.meta(&NotePath::new("Projects/P/Thema.md")).unwrap().project_status, Some(NoteStatus::Active));
+}
+
+#[test]
+fn flag_is_non_destructive_and_handles_legacy_state_and_replaced_by() {
+    let fx = Fx::new();
+    fx.write("Projects/P/00 Overview.md", "---\ntype: overview\nstatus: active\nchecked_on: 2026-12-01\n---\n# P\n\n- [[Normal]] [[Legacy]] [[Neu]]\n");
+    fx.write("Projects/P/Normal.md", "---\ntype: topic\nstatus: active\nstate: rc7-installed\nchecked_on: 2026-12-01\n---\n# Normal\n\nInhalt.\n");
+    fx.write(
+        "Projects/P/Legacy.md",
+        "---\ntype: topic\nstatus: active\nstate: \"flagged-stale (2026-11-15): Legacy Grund\"\nchecked_on: 2026-12-01\n---\n# Legacy\n\nAlt.\n",
+    );
+    fx.write("Projects/P/Neu.md", "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\n---\n# Neu\n\nNachfolger.\n");
+    let v = fx.synced();
+
+    // --stale lässt bestehendes `state:` unangetastet und schreibt eigene Schlüssel
+    v.flag_note(&FlagNote {
+        note: "Projects/P/Normal".into(),
+        stale: true,
+        reason: Some("Port geaendert".into()),
+        date: Some("2026-12-02".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let m = v.meta(&NotePath::new("Projects/P/Normal.md")).unwrap();
+    assert_eq!(m.state.as_deref(), Some("rc7-installed"));
+    assert_eq!(m.flagged_stale.as_deref(), Some("2026-12-02"));
+    assert_eq!(m.flagged_reason.as_deref(), Some("Port geaendert"));
+    let raw = file(&fx, "Projects/P/Normal.md");
+    assert!(raw.contains("state: rc7-installed") && raw.contains("flagged_stale: 2026-12-02"), "{raw}");
+
+    // --clear entfernt flagged_stale & flagged_reason und behält normales `state:`
+    v.flag_note(&FlagNote { note: "Projects/P/Normal".into(), clear: true, ..Default::default() }).unwrap();
+    let m = v.meta(&NotePath::new("Projects/P/Normal.md")).unwrap();
+    assert_eq!(m.state.as_deref(), Some("rc7-installed"));
+    assert_eq!(m.flagged_stale, None);
+    assert_eq!(m.flagged_reason, None);
+
+    // Legacy `state: flagged-stale (...)` wird gelesen und beim Re-Flag/Clear bereinigt
+    let lm = v.meta(&NotePath::new("Projects/P/Legacy.md")).unwrap();
+    assert_eq!(lm.flagged_stale.as_deref(), Some("2026-11-15"));
+    assert_eq!(lm.flagged_reason.as_deref(), Some("Legacy Grund"));
+    v.flag_note(&FlagNote { note: "Projects/P/Legacy".into(), stale: true, date: Some("2026-12-05".into()), ..Default::default() }).unwrap();
+    let lm2 = v.meta(&NotePath::new("Projects/P/Legacy.md")).unwrap();
+    assert_eq!(lm2.flagged_stale.as_deref(), Some("2026-12-05"));
+    assert_eq!(lm2.flagged_reason, None, "alter Grund aus Legacy-state darf nicht durchschlagen");
+    assert_eq!(lm2.state, None);
+
+    // Legacy-clear entfernt `state: flagged-stale...`
+    fx.write(
+        "Projects/P/Legacy.md",
+        "---\ntype: topic\nstatus: active\nstate: \"flagged-stale (2026-11-15): Alt\"\nchecked_on: 2026-12-01\n---\n# Legacy\n\nAlt.\n",
+    );
+    v.sync().unwrap();
+    v.flag_note(&FlagNote { note: "Projects/P/Legacy".into(), clear: true, ..Default::default() }).unwrap();
+    let lm3 = v.meta(&NotePath::new("Projects/P/Legacy.md")).unwrap();
+    assert_eq!((lm3.state, lm3.flagged_stale, lm3.flagged_reason), (None, None, None));
+
+    // --replaced-by ohne --superseded → Usage-Fehler (Exit 2)
+    let err = v
+        .flag_note(&FlagNote { note: "Projects/P/Normal".into(), stale: true, replaced_by: Some("Projects/P/Neu".into()), ..Default::default() })
+        .unwrap_err();
+    assert_eq!(err.exit_code(), exit::USAGE);
+
+    // --superseded --replaced-by behält normales `state:` und schreibt `superseded_by`
+    v.flag_note(&FlagNote {
+        note: "Projects/P/Normal".into(),
+        superseded: true,
+        reason: Some("abgeloest".into()),
+        replaced_by: Some("Projects/P/Neu".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let m2 = v.meta(&NotePath::new("Projects/P/Normal.md")).unwrap();
+    assert_eq!(m2.status_kind(), Some(NoteStatus::Superseded));
+    assert_eq!(m2.state.as_deref(), Some("rc7-installed"));
+    assert_eq!(m2.superseded_by.as_deref(), Some("Projects/P/Neu"));
+}
+
+#[test]
+fn check_volatility_expires_on_and_link_dead_heading_incremental() {
+    let fx = Fx::new();
+    fx.write(
+        "Projects/V/00 Overview.md",
+        "---\ntype: overview\nstatus: active\nchecked_on: 2026-12-01\n---\n# V\n\n- [[Low]] [[High]] [[Normal]] [[Exp]] [[BadExp]] [[Target]] [[Linker]]\n",
+    );
+    fx.write("Projects/V/Low.md", "---\ntype: topic\nstatus: active\nvolatility: low\nchecked_on: 2025-01-01\n---\n# Low\n\nDauerhaft.\n");
+    fx.write("Projects/V/High.md", "---\ntype: topic\nstatus: active\nvolatility: high\nchecked_on: 2026-11-10\n---\n# High\n\nFluechtig.\n");
+    fx.write("Projects/V/Normal.md", "---\ntype: topic\nstatus: active\nchecked_on: 2026-11-10\n---\n# Normal\n\nStandard.\n");
+    fx.write("Projects/V/Exp.md", "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\nexpires_on: 2026-12-10\n---\n# Exp\n\nAblauf.\n");
+    fx.write("Projects/V/BadExp.md", "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\nexpires_on: 2026-02-30\n---\n# BadExp\n\nUngueltig.\n");
+    fx.write("Projects/V/Target.md", "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\n---\n# Target\n\n## Stand\n\nDa.\n");
+    fx.write(
+        "Projects/V/Linker.md",
+        "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\n---\n# Linker\n\n[[Target#Stand]] und [[Target#Fehlt]].\n",
+    );
+    let v = fx.synced();
+
+    // K13: ohne `today` keine Altersregeln (`stale`, `expired`), aber `fm-date` und `link-dead-heading` gelten
+    let det = v.check(&CheckOptions::default()).unwrap();
+    assert!(codes(&det, "Projects/V/Low.md").is_empty());
+    assert!(codes(&det, "Projects/V/High.md").is_empty());
+    assert!(codes(&det, "Projects/V/Exp.md").is_empty());
+    assert_eq!(codes(&det, "Projects/V/BadExp.md"), ["fm-date"]);
+    assert_eq!(codes(&det, "Projects/V/Linker.md"), ["link-dead-heading"]);
+    let dh = det.iter().find(|f| f.code == "link-dead-heading").unwrap();
+    assert_eq!(dh.severity, Severity::Warning);
+    // links.status bleibt 'ok', obwohl heading_ok == 0
+    assert!(v.links(&NotePath::new("Projects/V/Linker.md")).unwrap().outgoing.iter().all(|l| matches!(&l.status, LinkStatus::Ok(_))));
+
+    // Am Tag des Ablaufs noch nicht abgelaufen
+    let on_day = v.check(&CheckOptions { today: Some("2026-12-10".into()), ..Default::default() }).unwrap();
+    assert!(codes(&on_day, "Projects/V/Exp.md").is_empty());
+
+    // 5 Tage später: Low bleibt frei, High (35d > 30d) ist stale, Normal (35d <= 60d) nicht, Exp ist expired (Warning)
+    let f = v.check(&CheckOptions { today: Some("2026-12-15".into()), ..Default::default() }).unwrap();
+    assert!(codes(&f, "Projects/V/Low.md").is_empty(), "volatility: low muss von 60d-stale befreit sein");
+    assert_eq!(codes(&f, "Projects/V/High.md"), ["stale"], "volatility: high muss bei 30d ausloesen");
+    assert!(codes(&f, "Projects/V/Normal.md").is_empty(), "35d <= 60d");
+    assert_eq!(codes(&f, "Projects/V/Exp.md"), ["expired"]);
+    assert_eq!(f.iter().find(|x| x.code == "expired").unwrap().severity, Severity::Warning);
+
+    // Inkrementelle Link-Auflösung bei reiner Überschriftenänderung in Target.md:
+    // 1) `## Fehlt` ergänzen → `link-dead-heading` verschwindet
+    fx.write(
+        "Projects/V/Target.md",
+        "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\n---\n# Target\n\n## Stand\n\nDa.\n\n## Fehlt\n\nJetzt da.\n",
+    );
+    let rep = v.sync().unwrap();
+    assert_eq!((rep.added, rep.changed, rep.removed), (0, 1, 0));
+    let f2 = v.check(&CheckOptions::default()).unwrap();
+    assert!(codes(&f2, "Projects/V/Linker.md").is_empty(), "inkrementelle Aufloesung muss heading_ok auf 1 setzen: {f2:?}");
+
+    // 2) `## Stand` entfernen → `link-dead-heading` erscheint für `[[Target#Stand]]`
+    fx.write("Projects/V/Target.md", "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\n---\n# Target\n\n## Fehlt\n\nNur noch hier.\n");
+    v.sync().unwrap();
+    let f3 = v.check(&CheckOptions::default()).unwrap();
+    assert_eq!(codes(&f3, "Projects/V/Linker.md"), ["link-dead-heading"]);
+    assert!(f3.iter().find(|x| x.code == "link-dead-heading").unwrap().message.contains("Stand"));
+}
+
+#[test]
+fn superseded_project_excluded_from_default_search_and_unified_findings() {
+    let fx = Fx::new();
+    fx.write("Projects/AltProj/00 Overview.md", "---\ntype: overview\nstatus: superseded\nchecked_on: 2026-12-01\n---\n# AltProj\n\n- [[AltThema]]\n");
+    fx.write("Projects/AltProj/AltThema.md", "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\n---\n# AltThema\n\nKormoran im alten Projekt.\n");
+    fx.write(
+        "Projects/Aktiv/00 Overview.md",
+        "---\ntype: overview\nstatus: active\nchecked_on: 2026-12-01\n---\n# Aktiv\n\n- [[NeuThema]] [[Veraltet]] [[Markiert]] [[Abgelaufen]]\n",
+    );
+    fx.write("Projects/Aktiv/NeuThema.md", "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\n---\n# NeuThema\n\nKormoran aktiv. [[Projects/Aktiv/00 Overview#Fehlt]]\n");
+    fx.write("Projects/Aktiv/Veraltet.md", "---\ntype: topic\nstatus: active\nchecked_on: 2026-09-01\n---\n# Veraltet\n\nAlt.\n");
+    fx.write(
+        "Projects/Aktiv/Markiert.md",
+        "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\nflagged_stale: 2026-12-05\nflagged_reason: Pruefen\n---\n# Markiert\n\nFlag.\n",
+    );
+    fx.write("Projects/Aktiv/Abgelaufen.md", "---\ntype: topic\nstatus: active\nchecked_on: 2026-12-01\nexpires_on: 2026-12-10\n---\n# Abgelaufen\n\nVorbei.\n");
+    let v = fx.synced();
+
+    // Standardsuche blendet aktive Notizen aus einem superseded-Projekt aus
+    let r = v.search(&q("Kormoran")).unwrap();
+    assert_eq!(hit_paths(&r), ["Projects/Aktiv/NeuThema.md"]);
+    let r_all = v.search(&SearchQuery { include_superseded: true, ..q("Kormoran") }).unwrap();
+    assert_eq!(hit_paths(&r_all), ["Projects/Aktiv/NeuThema.md", "Projects/AltProj/AltThema.md"]);
+    assert_eq!(r_all.hits[1].project_status, Some(NoteStatus::Superseded));
+    let r_sup = v.search(&SearchQuery { status: Some(NoteStatus::Superseded), ..q("Kormoran") }).unwrap();
+    assert_eq!(hit_paths(&r_sup), ["Projects/AltProj/AltThema.md"]);
+
+    // K13: projects() / context() ohne Datum zählen kein stale/expired, wohl aber flagged-stale & link-dead-heading
+    let det_proj = v.projects().unwrap().into_iter().find(|p| p.name == "Aktiv").unwrap();
+    assert_eq!(det_proj.findings.get("stale").copied().unwrap_or(0), 0);
+    assert_eq!(det_proj.findings.get("expired").copied().unwrap_or(0), 0);
+    assert_eq!(det_proj.findings.get("flagged-stale").copied().unwrap_or(0), 1);
+    assert_eq!(det_proj.findings.get("link-dead-heading").copied().unwrap_or(0), 1);
+
+    // Unified findings mit Bezugsdatum: projects_as_of, context_as_of und check stimmen 100 % überein
+    let today = Some("2026-12-15");
+    let p_as_of = v.projects_as_of(today).unwrap().into_iter().find(|p| p.name == "Aktiv").unwrap();
+    let c_as_of = v.context_as_of(&ContextTarget::Project("Aktiv".into()), today).unwrap();
+    let chk = v.check(&CheckOptions { prefix: Some("Projects/Aktiv/".into()), today: today.map(str::to_string), stale_days: None, ..Default::default() }).unwrap();
+    let mut chk_counts = std::collections::BTreeMap::new();
+    for x in &chk {
+        *chk_counts.entry(x.code.clone()).or_insert(0u32) += 1;
+    }
+    assert_eq!(p_as_of.findings, chk_counts);
+    assert_eq!(c_as_of.project.findings, chk_counts);
+    assert_eq!(chk_counts.get("stale").copied(), Some(1));
+    assert_eq!(chk_counts.get("flagged-stale").copied(), Some(1));
+    assert_eq!(chk_counts.get("expired").copied(), Some(1));
+    assert_eq!(chk_counts.get("link-dead-heading").copied(), Some(1));
+    // Deterministischer Aufruf danach darf nicht durch den datierten Cache verunreinigt sein
+    assert_eq!(v.projects().unwrap().into_iter().find(|p| p.name == "Aktiv").unwrap().findings.get("stale").copied().unwrap_or(0), 0);
+}
+
+#[test]
+fn section_kind_masks_matches_parsed_sections() {
+    let fx = Fx::new();
+    fx.write(
+        "Projects/Bäume/00 Overview.md",
+        "---\ntype: overview\n---\n# Bäume\n\n## Stand\n\n### Details\n\n## Offene Punkte\n\n## Themen\n\n- [[Alles]]\n",
+    );
+    fx.write(
+        "Projects/Bäume/Alles.md",
+        "---\ntype: topic\n---\n# Alles\n\n## Kernentscheidungen\n\n## Sackgassen\n\n## Belege\n\n## Quellen\n\n## Pfade\n\n## Sonstiges\n",
+    );
+    let v = fx.synced();
+    let masks = v.section_kind_masks("baeume").unwrap();
+    let ov_mask = SectionKind::State.bit() | SectionKind::Open.bit() | SectionKind::Topics.bit();
+    let all_mask = SectionKind::Decisions.bit()
+        | SectionKind::Lessons.bit()
+        | SectionKind::Evidence.bit()
+        | SectionKind::Sources.bit()
+        | SectionKind::Paths.bit();
+    assert_eq!(masks.get("Projects/Bäume/00 Overview.md").copied(), Some(ov_mask));
+    assert_eq!(masks.get("Projects/Bäume/Alles.md").copied(), Some(all_mask));
+    // Stimmt bitgenau mit direkt geparsten Abschnitten überein
+    for (p, got) in &masks {
+        let note = v.note(&NotePath::new(p)).unwrap();
+        let expected = note.sections.iter().fold(0u8, |acc, s| acc | s.kind.bit());
+        assert_eq!(*got, expected, "{p}");
+    }
+}
+
+#[test]
+fn racy_mtime_noop_sync_skips_write_transaction() {
+    let fx = Fx::new();
+    fx.write("Projects/R/00 Overview.md", "---\ntype: overview\n---\n# R\n\n- [[Frisch]]\n");
+    fx.write("Projects/R/Frisch.md", "---\ntype: topic\n---\n# Frisch\n\nText innerhalb 2s-Fenster.\n");
+    let v = fx.synced();
+    // Zweite Verbindung beobachtet PRAGMA data_version: jede Schreibtransaktion erhöht data_version.
+    let observer = rusqlite::Connection::open(fx.index.join("index.db")).unwrap();
+    let dv_before: i64 = observer.query_row("PRAGMA data_version", [], |r| r.get(0)).unwrap();
+    // Sofortiger erneuter Sync (mtime < 2s → Racy-Mtime-Rehash, aber 0 Inhaltsänderungen)
+    let rep = v.sync().unwrap();
+    assert!(rep.is_noop(), "{rep:?}");
+    let dv_after: i64 = observer.query_row("PRAGMA data_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(dv_before, dv_after, "Racy-Mtime-Noop-Sync darf keine Schreibtransaktion oeffnen");
+}
+
+#[test]
+fn concurrent_schema_rebuild_is_safe() {
+    let fx = Fx::new();
+    for i in 0..50 {
+        fx.write(&format!("Projects/C/N{i:02}.md"), topic(&format!("N{i}"), &format!("Gepard {i}.")));
+    }
+    let v = fx.synced();
+    drop(v);
+    // Schema-Version auf 2 zurücksetzen, damit alle gleichzeitig startenden Verbindungen einen Rebuild sehen
+    {
+        let conn = rusqlite::Connection::open(fx.index.join("index.db")).unwrap();
+        conn.execute_batch("PRAGMA user_version = 2;").unwrap();
+    }
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(6));
+    let handles: Vec<_> = (0..6)
+        .map(|_| {
+            let (vault, index, b) = (fx.vault.clone(), fx.index.clone(), barrier.clone());
+            std::thread::spawn(move || {
+                b.wait();
+                let v = Vault::open(OpenOptions::new(&vault).index_dir(&index)).unwrap();
+                v.sync().unwrap();
+                v.search(&SearchQuery { text: "Gepard".into(), limit: 1, per_note: 1, ..Default::default() }).unwrap().total
+            })
+        })
+        .collect();
+    for h in handles {
+        assert_eq!(h.join().expect("kein Absturz beim gleichzeitigen Schema-Rebuild"), 50);
+    }
+}
+
+#[test]
+fn read_only_no_sync_immutable_mode_and_wal_guard() {
+    let fx = Fx::new();
+    fx.write("Projects/I/00 Overview.md", "---\ntype: overview\nstatus: active\n---\n# I\n\n- [[Notiz]]\n");
+    fx.write("Projects/I/Notiz.md", "---\ntype: topic\n---\n# Notiz\n\nNarwal im unveraenderlichen Index.\n");
+    // Vault-lokalen Index unter <vault>/.wb anlegen, abgleichen und sauber schließen (WAL checkpointed)
+    {
+        let w = Vault::open(OpenOptions::new(&fx.vault).create_index(true)).unwrap();
+        w.sync().unwrap();
+    }
+    let before = tree(&fx.vault);
+    assert!(!fx.vault.join(".wb/index.db-shm").exists());
+    // Ohne --no-sync bleibt vault-lokaler Index im Nur-Lese-Modus verweigert (Exit 4)
+    let refused = Vault::open(OpenOptions::new(&fx.vault).read_only(true)).err().unwrap();
+    assert_eq!(refused.exit_code(), exit::READ_ONLY);
+
+    // Mit --read-only --no-sync: unveränderlich lesbar, ohne ein einziges Byte oder `-shm` zu schreiben
+    let ro = Vault::open(OpenOptions::new(&fx.vault).read_only(true).no_sync(true)).unwrap();
+    {
+        let _view = ro.read_view().unwrap();
+        assert_eq!(ro.search(&q("Narwal")).unwrap().total, 1);
+        assert_eq!(ro.projects().unwrap().len(), 1);
+        assert!(ro.check(&CheckOptions::default()).unwrap().is_empty());
+        assert!(ro.note(&NotePath::new("Projects/I/Notiz.md")).unwrap().text.contains("Narwal"));
+    }
+    assert_eq!(ro.sync().unwrap_err().exit_code(), exit::READ_ONLY);
+    assert_eq!(ro.write_note(&NotePath::new("Projects/I/Neu.md"), "x").unwrap_err().exit_code(), exit::READ_ONLY);
+    drop(ro);
+    assert_eq!(tree(&fx.vault), before, "--read-only --no-sync darf nichts im Vault oder .wb anlegen/aendern");
+    assert!(!fx.vault.join(".wb/index.db-shm").exists());
+
+    // Nicht-leere WAL-Datei im Vault → Verweigerung mit Exit 4 statt stiller veralteter Daten
+    fs::write(fx.vault.join(".wb/index.db-wal"), b"wal-bytes").unwrap();
+    let wal_err = Vault::open(OpenOptions::new(&fx.vault).read_only(true).no_sync(true)).err().unwrap();
+    assert_eq!(wal_err.exit_code(), exit::READ_ONLY);
+}
+
+#[test]
+fn mv_narrows_journal_scan_via_target_key_index() {
+    let fx = Fx::new();
+    mv_fixture(&fx);
+    // Unbeteiligte Journaldatei mit ungültigem UTF-8: würde `mv` alle Journaldateien öffnen,
+    // scheiterte `edit()` an ungültigem UTF-8. Der target_key-Index schließt sie sauber aus.
+    fs::write(fx.vault.join("Journal/2026-10.md"), b"- 2026-10-01 [[Projects/M/Andere]] \xff kaputt\n").unwrap();
+    let v = fx.synced();
+    let r = v.move_note("Projects/M/Prüf Thema", "Prüf Thema Neu").unwrap();
+    assert_eq!(r.to.as_str(), "Projects/M/Prüf Thema Neu.md");
+    assert!(file(&fx, "Journal/2026-11.md").contains("[[Projects/M/Prüf Thema Neu]]"));
+}
+
+// ---------------- Wave 3B (UPG-05): Pre-Write Gate, Patch, FM, New, Mv, Check Deep & Duplicates ----------------
+
+#[test]
+fn upg05_pre_write_secret_gate_blocks_without_echo_and_allows_override() {
+    let fx = Fx::new();
+    fx.write("Projects/Sec/00 Overview.md", "---\ntype: overview\nchecked_on: 2026-12-01\n---\n# Sec\n\n## Themen\n\n- [[Target]]\n");
+    fx.write("Projects/Sec/Target.md", "---\ntype: topic\nchecked_on: 2026-12-01\n---\n# Target\n\n## Stand\n\nSauber.\n");
+    let v = fx.synced();
+    let secret_tok = format!("{}{}", "sk-proj-", "a1B2c3D4e5F6g7H8i9J0k1L2");
+    let before = tree(&fx.vault);
+
+    // 1. wb new --body mit Geheimnis -> Exit 2, code secret-suspect, Wert NIE im Fehler, nichts auf Platte
+    let err = v
+        .new_note(&NewNote {
+            title: Some("Leck".into()),
+            note_type: NoteType::Topic,
+            project: Some("Sec".into()),
+            body: Some(format!("## Stand\n\nKEY={secret_tok}\n")),
+            date: Some("2026-12-15".into()),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("secret-suspect", exit::USAGE));
+    let msg = format!("{err} | {:?}", err.hint());
+    assert!(msg.contains("api-key") && !msg.contains(&secret_tok) && !msg.contains("a1B2c3"), "{msg}");
+
+    // 2. wb log mit Geheimnis -> Exit 2, Wert NIE im Fehler
+    let err = v
+        .append_journal(&NewJournalEntry {
+            text: format!("eingetragen {secret_tok}"),
+            date: Some("2026-12-15".into()),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("secret-suspect", exit::USAGE));
+    assert!(!err.to_string().contains(&secret_tok));
+
+    // 3. wb flag --reason mit Geheimnis -> Exit 2
+    let err = v
+        .flag_note(&FlagNote {
+            note: "Projects/Sec/Target".into(),
+            stale: true,
+            reason: Some(format!("token {secret_tok}")),
+            date: Some("2026-12-15".into()),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("secret-suspect", exit::USAGE));
+    assert!(!err.to_string().contains(&secret_tok));
+
+    // 4. wb patch mit Geheimnis -> Exit 2
+    let err = v
+        .patch_note(&PatchNote {
+            target: "Projects/Sec/Target#Stand".into(),
+            mode: PatchMode::Append { text: "password: Hunter2!xyz".into() },
+            expect_hash: None,
+            touch: false,
+            date: None,
+            dry_run: false,
+            allow_secret_suspect: false,
+            no_git: true,
+        })
+        .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("secret-suspect", exit::USAGE));
+    assert!(err.to_string().contains("password-assign") && !err.to_string().contains("Hunter2!xyz"));
+
+    // 5. wb fm --set mit Geheimnis -> Exit 2
+    let err = v
+        .edit_frontmatter(&FmEdit {
+            note: "Projects/Sec/Target".into(),
+            set: vec![("password".into(), "Hunter2!xyz".into())],
+            no_git: true,
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("secret-suspect", exit::USAGE));
+    assert!(!err.to_string().contains("Hunter2!xyz"));
+
+    // Bis hierher: ZERO Plattenänderungen!
+    assert_eq!(tree(&fx.vault), before);
+
+    // 6. Mit allow_secret_suspect = true gelingen alle Schreibwege (und check meldet weiter Warning)
+    let r = v
+        .new_note(&NewNote {
+            title: Some("Bewusst".into()),
+            note_type: NoteType::Topic,
+            project: Some("Sec".into()),
+            body: Some(format!("## Stand\n\nKEY={secret_tok}\n")),
+            date: Some("2026-12-15".into()),
+            allow_secret_suspect: true,
+            no_git: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(r.path.as_str(), "Projects/Sec/Bewusst.md");
+    let f: Vec<_> = v.check(&CheckOptions::default()).unwrap().into_iter().filter(|x| x.code == "secret-suspect").collect();
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].severity, Severity::Warning);
+
+    // 7. Geheimnis per wb patch --str-replace entfernen gelingt OHNE allow_secret_suspect!
+    let rep = v
+        .patch_note(&PatchNote {
+            target: "Projects/Sec/Bewusst".into(),
+            mode: PatchMode::StrReplace { old: secret_tok.clone(), new: "<REDACTED>".into() },
+            expect_hash: None,
+            touch: false,
+            date: None,
+            dry_run: false,
+            allow_secret_suspect: false,
+            no_git: true,
+        })
+        .unwrap();
+    assert!(rep.changed);
+    assert!(v.check(&CheckOptions::default()).unwrap().iter().all(|x| x.code != "secret-suspect"));
+}
+
+#[test]
+fn upg05_patch_fm_new_and_mv_md_links_preserve_bom_crlf_and_comments() {
+    let fx = Fx::new();
+    fx.write(
+        "Projects/Ed/00 Overview.md",
+        "---\ntype: overview\nstatus: active\nchecked_on: 2026-11-01\n---\n# Ed\n\nSiehe [Alt](./Alt.md#Stand) und [[Alt]].\n",
+    );
+    // Datei mit BOM, CRLF, unbekanntem verschachteltem Key, Kommentar im Frontmatter und ausgehendem relativen MD-Link
+    let bom_crlf = "\u{feff}---\r\ntype: topic\r\n# Wichtig\r\ncustom:\r\n  nested: 42\r\nchecked_on: 2026-11-01\r\n---\r\n# Alt\r\n\r\n## Stand\r\n\r\nZeile eins. Siehe [Start](./00%20Overview.md).\r\n\r\n## Offen\r\n\r\n- Punkt A\r\n";
+    fx.write("Projects/Ed/Alt.md", bom_crlf);
+    let v = fx.synced();
+
+    // Patch: dry-run ändert nichts, liefert Unified-Diff
+    let raw_before = fs::read(fx.vault.join("Projects/Ed/Alt.md")).unwrap();
+    let hash_before = blake3::hash(&raw_before).to_hex().to_string();
+    let dr = v
+        .patch_note(&PatchNote {
+            target: "Projects/Ed/Alt#Stand".into(),
+            mode: PatchMode::Append { text: "Zeile zwei.".into() },
+            expect_hash: Some(hash_before[..12].to_string()),
+            touch: true,
+            date: Some("2026-12-15".into()),
+            dry_run: true,
+            allow_secret_suspect: false,
+            no_git: true,
+        })
+        .unwrap();
+    assert!(dr.dry_run && dr.changed && dr.diff.contains("+Zeile zwei.") && dr.diff.contains("+checked_on: 2026-12-15"), "{}", dr.diff);
+    assert_eq!(fs::read(fx.vault.join("Projects/Ed/Alt.md")).unwrap(), raw_before);
+
+    // Patch: Hash-Konflikt -> Exit 3 (conflict), keine Änderung
+    let conflict = v
+        .patch_note(&PatchNote {
+            target: "Projects/Ed/Alt#Stand".into(),
+            mode: PatchMode::Replace { text: "X".into() },
+            expect_hash: Some("deadbeefcafebabe".into()),
+            touch: false,
+            date: None,
+            dry_run: false,
+            allow_secret_suspect: false,
+            no_git: true,
+        })
+        .unwrap_err();
+    assert_eq!((conflict.code(), conflict.exit_code()), ("conflict", exit::VAULT));
+    assert_eq!(fs::read(fx.vault.join("Projects/Ed/Alt.md")).unwrap(), raw_before);
+
+    // Patch: append + prepend + str-replace + replace mit BOM & CRLF erhalten
+    let r1 = v
+        .patch_note(&PatchNote {
+            target: "Projects/Ed/Alt#Stand".into(),
+            mode: PatchMode::Append { text: "Zeile zwei.".into() },
+            expect_hash: Some(hash_before),
+            touch: true,
+            date: Some("2026-12-15".into()),
+            dry_run: false,
+            allow_secret_suspect: false,
+            no_git: true,
+        })
+        .unwrap();
+    assert!(r1.changed);
+    let after1 = fs::read(fx.vault.join("Projects/Ed/Alt.md")).unwrap();
+    assert!(after1.starts_with(b"\xEF\xBB\xBF"), "BOM muss erhalten bleiben");
+    let s1 = std::str::from_utf8(&after1[3..]).unwrap();
+    assert!(s1.contains("Zeile eins. Siehe [Start](./00%20Overview.md).\r\nZeile zwei.\r\n") && !s1.replace("\r\n", "").contains('\n'), "reines CRLF: {s1:?}");
+    assert!(s1.contains("# Wichtig\r\ncustom:\r\n  nested: 42\r\nchecked_on: 2026-12-15\r\n"), "{s1:?}");
+
+    v.patch_note(&PatchNote {
+        target: "Projects/Ed/Alt#Offen".into(),
+        mode: PatchMode::Prepend { text: "- Punkt 0".into() },
+        expect_hash: Some(r1.hash_after),
+        touch: false,
+        date: None,
+        dry_run: false,
+        allow_secret_suspect: false,
+        no_git: true,
+    })
+    .unwrap();
+    assert!(file(&fx, "Projects/Ed/Alt.md").contains("- Punkt 0\r\n- Punkt A\r\n"));
+
+    // FM: --set, --unset, --get, --dry-run, verlustfreier Roundtrip (BOM, CRLF, Kommentar, nested)
+    let fmdr = v
+        .edit_frontmatter(&FmEdit {
+            note: "Projects/Ed/Alt".into(),
+            set: vec![("status".into(), "active".into()), ("tags".into(), "[rust, sqlite]".into())],
+            dry_run: true,
+            no_git: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(fmdr.dry_run && fmdr.changed && fmdr.diff.contains("+status: active"));
+    let fmr = v
+        .edit_frontmatter(&FmEdit {
+            note: "Projects/Ed/Alt".into(),
+            set: vec![("status".into(), "active".into()), ("tags".into(), "[rust, sqlite]".into())],
+            get: Some("tags".into()),
+            no_git: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(fmr.value, Some(FmValue::List(vec!["rust".into(), "sqlite".into()])));
+    let raw_fm = fs::read(fx.vault.join("Projects/Ed/Alt.md")).unwrap();
+    assert!(raw_fm.starts_with(b"\xEF\xBB\xBF"));
+    let s_fm = std::str::from_utf8(&raw_fm[3..]).unwrap();
+    assert!(s_fm.contains("# Wichtig\r\ncustom:\r\n  nested: 42\r\n") && s_fm.contains("status: active\r\ntags: [rust, sqlite]\r\n"));
+
+    // wb new --create-topics-section + --folder + --volatility + --expires-on + --tag + --aliases + --body
+    let nr = v
+        .new_note(&NewNote {
+            title: Some("Unter Thema".into()),
+            note_type: NoteType::Topic,
+            project: Some("Ed".into()),
+            date: Some("2026-12-15".into()),
+            body: Some("## Kern\n\nInhalt im Unterordner.\n".into()),
+            volatility: Some("high".into()),
+            expires_on: Some("2027-01-31".into()),
+            tags: vec!["Rust".into(), "#Ops".into()],
+            aliases: vec!["UT".into()],
+            folder: Some("Sub".into()),
+            create_topics_section: true,
+            no_git: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(nr.path.as_str(), "Projects/Ed/Sub/Unter Thema.md");
+    assert!(nr.linked_line.is_some());
+    assert!(file(&fx, "Projects/Ed/00 Overview.md").contains("## Themen\n\n- [[Projects/Ed/Sub/Unter Thema]]\n"));
+    let ntxt = file(&fx, nr.path.as_str());
+    assert!(ntxt.contains("volatility: high\n") && ntxt.contains("expires_on: 2027-01-31\n") && ntxt.contains("tags: [rust, ops]\n") && ntxt.contains("aliases: [UT]\n"));
+
+    // wb mv --dry-run + relative `.md` Markdown-Link-Umschreibung (eingehend + ausgehend bei Ordnerwechsel)
+    let mv_dr = v
+        .move_note_with(&MoveNote { from: "Projects/Ed/Alt".into(), to: "Projects/Ed/Sub/Neu Name".into(), dry_run: true, no_git: true })
+        .unwrap();
+    assert!(mv_dr.dry_run && mv_dr.links == 3 && mv_dr.diffs.len() == 2, "{:?}", mv_dr);
+    let ov_diff = mv_dr.diffs.iter().find(|d| d.path.as_str() == "Projects/Ed/00 Overview.md").unwrap();
+    assert!(ov_diff.diff.contains("[Alt](./Sub/Neu%20Name.md#Stand)") && ov_diff.diff.contains("[[Projects/Ed/Sub/Neu Name]]"), "{}", ov_diff.diff);
+    let moved_diff = mv_dr.diffs.iter().find(|d| d.path.as_str() == "Projects/Ed/Sub/Neu Name.md").unwrap();
+    assert!(moved_diff.diff.contains("[Start](../00%20Overview.md)"), "{}", moved_diff.diff);
+    assert!(fx.vault.join("Projects/Ed/Alt.md").exists(), "dry-run darf nicht verschieben");
+
+    let mv_ok = v
+        .move_note_with(&MoveNote { from: "Projects/Ed/Alt".into(), to: "Projects/Ed/Sub/Neu Name".into(), dry_run: false, no_git: true })
+        .unwrap();
+    assert_eq!(mv_ok.to.as_str(), "Projects/Ed/Sub/Neu Name.md");
+    assert_eq!(mv_ok.links, 3);
+    let ov = file(&fx, "Projects/Ed/00 Overview.md");
+    assert!(ov.contains("[Alt](./Sub/Neu%20Name.md#Stand)") && ov.contains("[[Projects/Ed/Sub/Neu Name]]"), "{ov}");
+    let moved_txt = file(&fx, "Projects/Ed/Sub/Neu Name.md");
+    assert!(moved_txt.contains("[Start](../00%20Overview.md)"), "{moved_txt}");
+    assert!(v.check(&CheckOptions::default()).unwrap().iter().all(|f| f.code != "link-dead" && f.code != "link-dead-heading"));
+}
+
+#[test]
+fn upg05_check_filters_deep_and_duplicates_preserve_default_cleanliness() {
+    let fx = Fx::new();
+    // 45-zeilige Übersicht (>40 Richtlinie, <=100 Standardgrenze)
+    let mut ov = String::from("---\ntype: overview\nstatus: active\nchecked_on: 2026-12-01\n---\n# D\n\n## Themen\n\n- [[A]] [[B]] [[Dup1]] [[Dup2]] [[Lang]]\n");
+    for i in 0..38 {
+        ov.push_str(&format!("- Punkt {i}\n"));
+    }
+    fx.write("Projects/D/00 Overview.md", &ov);
+    fx.write("Projects/D/A.md", "---\ntype: topic\nchecked_on: 2026-11-20\n---\n# A\n\n## Stand\n\n## Offen\n\nOffener Punkt.\n");
+    fx.write(
+        "Projects/D/B.md",
+        "---\ntype: topic\nchecked_on: 2026-12-01\n---\n# B\n\nInhalt ohne Probleme.\n",
+    );
+    // Zwei inhaltlich nahezu identische Notizen mit verschiedenen Titeln (SimHash-Treffer)
+    let shared_body = "Die Architektur der Datenbank nutzt WAL-Modus mit expliziten Lesetransaktionen, deterministischer BM25F-Bewertung, deutschem und englischem Stemming, Trigramm-Index fuer Teilwoerter, atomarem Schreiben ueber Zwischendateien sowie konsistenten Ruecknahmen bei Abbruch.";
+    fx.write("Projects/D/Dup1.md", format!("---\ntype: topic\nchecked_on: 2026-12-01\n---\n# Speicher引擎 Alpha\n\n{shared_body}\n"));
+    fx.write("Projects/D/Dup2.md", format!("---\ntype: topic\nchecked_on: 2026-12-01\n---\n# Persistenz Beta\n\n{shared_body} Zusatz.\n"));
+    // Lange Zeilen: Prosa (>1500) -> Befund; Codeblock & Tabelle (>1500) -> KEIN Befund
+    let long_prose = "x".repeat(1600);
+    let long_code = "c".repeat(1600);
+    let long_cell = "t".repeat(1600);
+    fx.write(
+        "Projects/D/Lang.md",
+        format!("---\ntype: topic\nchecked_on: 2026-12-01\n---\n# Lang\n\n{long_prose}\n\n```txt\n{long_code}\n```\n\n| Spalte |\n|---|\n| {long_cell} |\n"),
+    );
+    // Journal mit totem Link und gültigem Link
+    fx.write(
+        "Journal/2026-12.md",
+        "- 2026-12-01 [[Projects/D/B]] ok\n- 2026-12-02 [[Projects/D/GibtEsNicht]] kaputt\n",
+    );
+    // Titel-Jaccard-Dublette im anderen Projekt darf NICHT gegen Projekt D matchen, wohl aber intern in E
+    fx.write("Projects/E/00 Overview.md", "---\ntype: overview\nchecked_on: 2026-12-01\n---\n# E\n\n- [[OAuth Token Refresh]] [[OAuth Token Refresh Guide]]\n");
+    fx.write("Projects/E/OAuth Token Refresh.md", "---\ntype: topic\nchecked_on: 2026-12-01\n---\n# OAuth Token Refresh\n\nKurz.\n");
+    fx.write("Projects/E/OAuth Token Refresh Guide.md", "---\ntype: topic\nchecked_on: 2026-12-01\n---\n# OAuth Token Refresh Guide\n\nAnders.\n");
+
+    let v = fx.synced();
+
+    // Standard-check ist 100% sauber (keine der 5 neuen Regeln ohne --deep / --duplicates / --rule!)
+    let def = v.check(&CheckOptions::default()).unwrap();
+    assert!(def.is_empty(), "Standard-Check muss rueckwaertskompatibel sauber bleiben: {def:?}");
+
+    // --deep findet alle 4 tiefen Regeln und ignoriert lange Code-/Tabellenzeilen
+    let deep = v.check(&CheckOptions { deep: true, ..Default::default() }).unwrap();
+    assert_eq!(codes(&deep, "Projects/D/00 Overview.md"), ["overview-policy"]);
+    assert_eq!(codes(&deep, "Projects/D/A.md"), ["section-empty"]);
+    let lang_f: Vec<_> = deep.iter().filter(|f| f.path.as_str() == "Projects/D/Lang.md").collect();
+    assert_eq!(lang_f.len(), 1, "nur Prosa-Zeile, nicht Codeblock/Tabelle: {lang_f:?}");
+    assert_eq!(lang_f[0].code, "line-long");
+    assert_eq!(codes(&deep, "Journal/2026-12.md"), ["journal-link-dead"]);
+
+    // --duplicates findet SimHash-Paar in D und Titel-Jaccard-Paar in E
+    let dups = v.check(&CheckOptions { duplicates: true, ..Default::default() }).unwrap();
+    let dup_paths: Vec<_> = dups.iter().filter(|f| f.code == "near-duplicate").map(|f| f.path.as_str()).collect();
+    assert_eq!(dup_paths, ["Projects/D/Dup2.md", "Projects/E/OAuth Token Refresh Guide.md"], "{dups:?}");
+
+    // --stale-days 10 mit today 2026-12-05 markiert A.md (15 Tage alt), nicht B.md (4 Tage)
+    let stale = v
+        .check(&CheckOptions { today: Some("2026-12-05".into()), stale_days: Some(10), ..Default::default() })
+        .unwrap();
+    assert_eq!(codes(&stale, "Projects/D/A.md"), ["stale"]);
+    assert!(codes(&stale, "Projects/D/B.md").is_empty());
+
+    // --rule und --severity filtern gezielt
+    let only_err_warn = v
+        .check(&CheckOptions { deep: true, min_severity: Some(Severity::Warning), ..Default::default() })
+        .unwrap();
+    assert!(only_err_warn.iter().all(|f| f.severity != Severity::Info));
+    assert!(only_err_warn.iter().any(|f| f.code == "overview-policy"));
+    assert!(only_err_warn.iter().any(|f| f.code == "journal-link-dead"));
+    assert!(only_err_warn.iter().all(|f| f.code != "section-empty" && f.code != "line-long"));
+
+    let only_rule = v.check(&CheckOptions { rules: vec!["line-long".into()], ..Default::default() }).unwrap();
+    assert_eq!(only_rule.len(), 1);
+    assert_eq!(only_rule[0].code, "line-long");
+}
+
+#[test]
+fn wave5_utf8_state_sync_flag_relative_dates_and_db_file_index() {
+    let fx = Fx::new();
+    fx.write(
+        "Projects/Umlaut/00 Overview.md",
+        "---\ntype: overview\nstatus: active\nstate: \"Fertig: Größe\"\nchecked_on: 2026-12-01\n---\n# Umlaut\n\n- [[Emoji]]\n",
+    );
+    fx.write(
+        "Projects/Umlaut/Emoji.md",
+        "---\ntype: topic\nstatus: active\nstate: \"123456789012🔥\"\nchecked_on: 2026-12-01\n---\n# Emoji\n\nInhalt.\n",
+    );
+    let v = fx.synced();
+
+    // 1. Sync & Metadaten für state mit Multi-Byte-UTF-8 über Byte 13
+    let ov_meta = v.meta(&NotePath::new("Projects/Umlaut/00 Overview.md")).unwrap();
+    assert_eq!(ov_meta.state.as_deref(), Some("Fertig: Größe"));
+    assert_eq!(ov_meta.flagged_stale, None);
+
+    // 2. wb flag (--stale, --clear, --superseded) darf bei Multi-Byte state: nicht paniken und erhält Nicht-Legacy state:
+    v.flag_note(&FlagNote {
+        note: "Projects/Umlaut/00 Overview".into(),
+        stale: true,
+        reason: Some("Prüfen".into()),
+        date: Some("2026-12-15".into()),
+        no_git: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(file(&fx, "Projects/Umlaut/00 Overview.md").contains("state: \"Fertig: Größe\""));
+    v.flag_note(&FlagNote {
+        note: "Projects/Umlaut/00 Overview".into(),
+        clear: true,
+        no_git: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(file(&fx, "Projects/Umlaut/00 Overview.md").contains("state: \"Fertig: Größe\""));
+    v.flag_note(&FlagNote {
+        note: "Projects/Umlaut/Emoji".into(),
+        superseded: true,
+        no_git: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(file(&fx, "Projects/Umlaut/Emoji.md").contains("123456789012🔥"));
+
+    // 3. parse_date_or_relative mit nicht-ASCII Eingaben -> Error::Usage statt UTF-8-Panic
+    for bad in ["ä", "7ä", "🔥", "7🔥", "äöü"] {
+        let err = parse_date_or_relative(bad, "2026-12-15").unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), ("usage", exit::USAGE), "{bad}: {err}");
+    }
+
+    // 4. --index mit direktem `.db`-Dateipfad öffnet die Datei direkt (kein Ordner `index.db/index.db`)
+    let db_dir = tempfile::tempdir().unwrap();
+    let direct_db = db_dir.path().join("bench.db");
+    let v_file = Vault::open(OpenOptions::new(&fx.vault).index_dir(&direct_db)).unwrap();
+    v_file.sync().unwrap();
+    assert!(direct_db.is_file(), "bench.db muss eine Datei sein, kein Ordner");
+    drop(v_file);
+    // Zweites Öffnen derselben existierenden `.db`-Datei (read-only + no-sync)
+    let v_file2 = Vault::open(OpenOptions::new(&fx.vault).index_dir(&direct_db).read_only(true).no_sync(true)).unwrap();
+    assert_eq!(v_file2.meta(&NotePath::new("Projects/Umlaut/00 Overview.md")).unwrap().title, "Umlaut");
 }

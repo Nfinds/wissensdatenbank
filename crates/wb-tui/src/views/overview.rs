@@ -111,22 +111,46 @@ impl App<'_> {
                 p.activity(4) > 0 || p.last_change.map(|d| self.today.since(d) <= 30).unwrap_or(false)
             });
         }
+        if let Some(ref want) = self.plain_status {
+            let trimmed = want.trim();
+            if !trimmed.is_empty() {
+                let parsed = Status::parse(trimmed);
+                idx.retain(|&i| {
+                    let p = &self.projects[i];
+                    match parsed {
+                        Some(st) => p.status == Some(st),
+                        None => p.state.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(trimmed)),
+                    }
+                });
+            }
+        }
+        if self.plain_findings_only {
+            idx.retain(|&i| self.projects[i].findings.total() > 0);
+        }
         let p = &self.projects;
         let today = self.today;
         let age = |i: usize| p[i].last_change.map(|d| today.since(d)).unwrap_or(i32::MAX);
-        match self.ov.sort {
-            OvSort::Activity => idx.sort_by(|&a, &b| {
-                p[b].activity(4)
-                    .cmp(&p[a].activity(4))
-                    .then_with(|| age(a).cmp(&age(b)))
-                    .then_with(|| p[a].name.cmp(&p[b].name))
+        match self.plain_sort {
+            Some(crate::stats::StatsSort::Notes) => idx.sort_by(|&a, &b| {
+                p[b].notes.cmp(&p[a].notes).then_with(|| p[a].name.cmp(&p[b].name))
             }),
-            OvSort::Size => idx.sort_by(|&a, &b| p[b].bytes.cmp(&p[a].bytes).then_with(|| p[a].name.cmp(&p[b].name))),
-            OvSort::Age => idx.sort_by(|&a, &b| age(b).cmp(&age(a)).then_with(|| p[a].name.cmp(&p[b].name))),
-            OvSort::Name => idx.sort_by(|&a, &b| p[a].name.to_lowercase().cmp(&p[b].name.to_lowercase())),
-            OvSort::Findings => idx.sort_by(|&a, &b| {
-                p[b].findings.total().cmp(&p[a].findings.total()).then_with(|| p[a].name.cmp(&p[b].name))
+            Some(crate::stats::StatsSort::Tokens) => idx.sort_by(|&a, &b| {
+                p[b].tokens.cmp(&p[a].tokens).then_with(|| p[a].name.cmp(&p[b].name))
             }),
+            _ => match self.ov.sort {
+                OvSort::Activity => idx.sort_by(|&a, &b| {
+                    p[b].activity(4)
+                        .cmp(&p[a].activity(4))
+                        .then_with(|| age(a).cmp(&age(b)))
+                        .then_with(|| p[a].name.cmp(&p[b].name))
+                }),
+                OvSort::Size => idx.sort_by(|&a, &b| p[b].bytes.cmp(&p[a].bytes).then_with(|| p[a].name.cmp(&p[b].name))),
+                OvSort::Age => idx.sort_by(|&a, &b| age(b).cmp(&age(a)).then_with(|| p[a].name.cmp(&p[b].name))),
+                OvSort::Name => idx.sort_by(|&a, &b| p[a].name.to_lowercase().cmp(&p[b].name.to_lowercase())),
+                OvSort::Findings => idx.sort_by(|&a, &b| {
+                    p[b].findings.total().cmp(&p[a].findings.total()).then_with(|| p[a].name.cmp(&p[b].name))
+                }),
+            },
         }
         if self.ov.reverse {
             idx.reverse();
@@ -158,7 +182,19 @@ impl App<'_> {
         let sources = self.src.sources();
         let pl = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
         let size = bytes_short(bytes);
-        let tail = if self.ov.hide_inactive { " · only changed in 30 days" } else { "" };
+        let mut tail = String::new();
+        if self.ov.hide_inactive {
+            tail.push_str(" · only changed in 30 days");
+        }
+        if let Some(ref st) = self.plain_status {
+            let st = st.trim();
+            if !st.is_empty() {
+                tail.push_str(&format!(" · status: {st}"));
+            }
+        }
+        if self.plain_findings_only {
+            tail.push_str(" · findings only");
+        }
         let proj = pl(n, "project", "projects");
         let nt = pl(notes as usize, "note", "notes");
         let src = pl(sources as usize, "source", "sources");
@@ -228,10 +264,12 @@ impl App<'_> {
         let max_bytes = self.projects.iter().map(|p| p.bytes).max().unwrap_or(0);
         {
             let mut rw = RowWriter::new(buf, r.x, r.y, r.width);
-            let sorted = |k: OvSort| self.ov.sort == k;
+            let notes_sorted = self.plain_sort == Some(crate::stats::StatsSort::Notes);
+            let sorted = |k: OvSort| !notes_sorted && self.ov.sort == k;
             let hs = |k: OvSort| if sorted(k) { theme.accent() } else { theme.dim() };
             let marker = if self.ov.reverse { g.sort_up } else { g.sort_down };
             let mut mark_at: Vec<(u16, OvSort)> = Vec::new();
+            let mut notes_mark_x: Option<u16> = None;
             rw.cell("", 1, Align::Left, theme.dim(), g.ellipsis);
             rw.gap();
             mark_at.push((rw.x, OvSort::Name));
@@ -247,7 +285,10 @@ impl App<'_> {
             }
             if cols.notes {
                 rw.gap();
-                rw.cell("Notes", 5, Align::Right, theme.dim(), g.ellipsis);
+                if notes_sorted {
+                    notes_mark_x = Some(rw.x);
+                }
+                rw.cell("Notes", 5, Align::Right, if notes_sorted { theme.accent() } else { theme.dim() }, g.ellipsis);
             }
             if cols.bar {
                 rw.gap();
@@ -279,11 +320,18 @@ impl App<'_> {
                     put(buf, x - 1, r.y, &marker.to_string(), 1, theme.accent());
                 }
             }
+            if let Some(x) = notes_mark_x {
+                if x > r.x {
+                    put(buf, x - 1, r.y, &marker.to_string(), 1, theme.accent());
+                }
+            }
         }
 
         if order.is_empty() && r.height > 1 {
             let msg = if self.projects.is_empty() {
                 "No projects yet. Create notes under a project folder or run `wb migrate`."
+            } else if self.plain {
+                "No projects match the current filters."
             } else {
                 "No projects changed in the last 30 days. `f` shows all."
             };
@@ -510,28 +558,37 @@ impl App<'_> {
         }
     }
 
-    /// Statische Ausgabe (`wb stats`): ohne Rahmen, höchstens STATS_ROWS Projekte, darunter „n of m“,
-    /// dann immer die Heatmap (Vertrag §16.4).
+    /// Statische Ausgabe (`wb stats`): ohne Rahmen, höchstens `plain_limit` Projekte (oder alle),
+    /// darunter „n of m“, dann immer die Heatmap (Vertrag §16.4).
     fn overview_draw_plain(&self, body: Rect, buf: &mut Buffer) {
         let theme = self.theme;
         let g = theme.glyphs();
         let order = self.ov_order();
-        let shown_plain = order.len().min(crate::stats::STATS_ROWS);
+        let max_rows = self.plain_limit.unwrap_or(order.len());
+        let shown_plain = order.len().min(max_rows);
+        let rows_slot = if order.is_empty() { 1 } else { shown_plain };
         let hint_row = order.len() > shown_plain;
         let legend_below = heat_side_width(body.width) < 26;
         let heat_h = (HEATMAP_ROWS + legend_below as u16).min(body.height);
-        let table_h = (2 + shown_plain.max(1) as u16 + hint_row as u16).min(body.height.saturating_sub(heat_h));
+        let table_h = (2 + rows_slot as u16 + hint_row as u16).min(body.height.saturating_sub(heat_h));
         self.ov_table(buf, Rect::new(body.x, body.y, body.width, table_h), shown_plain, &order, 0);
 
         if hint_row {
-            let t = format!("{} of {} projects (by activity); `wb ui` shows all", shown_plain, order.len());
-            let y = body.y + 1 + shown_plain as u16;
+            let sort_name = match self.ov.sort {
+                OvSort::Activity => "activity",
+                OvSort::Size => "size",
+                OvSort::Age => "age",
+                OvSort::Name => "name",
+                OvSort::Findings => "findings",
+            };
+            let t = format!("{} of {} projects (by {sort_name}); `wb ui` shows all", shown_plain, order.len());
+            let y = body.y + 1 + rows_slot as u16;
             put(buf, body.x + 1, y, &truncate(&t, (body.width as usize).saturating_sub(2), g.ellipsis), (body.width as usize).saturating_sub(2), theme.dim());
         }
         if heat_h == 0 {
             return;
         }
-        let used = 1 + shown_plain.max(1) as u16 + hint_row as u16;
+        let used = 1 + rows_slot as u16 + hint_row as u16;
         let gap = table_h.saturating_sub(used).min(1);
         let hy = body.y + (used + gap).min(table_h);
         let hr = Rect::new(body.x + 1, hy, body.width.saturating_sub(2), HEATMAP_ROWS.min(body.height.saturating_sub(hy - body.y)));

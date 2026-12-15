@@ -22,6 +22,10 @@ pub mod exit {
 pub enum Error {
     /// Falscher Aufruf oder ungültige Angabe.
     Usage { message: String, hint: Option<String> },
+    /// Verdacht auf Geheimnis vor dem Schreiben blockiert (Exit 2, Wert wird nie ausgegeben; §13.9).
+    SecretSuspect { findings: Vec<(u32, &'static str)> },
+    /// Konflikt mit dem aktuellen Dateizustand (z. B. `--expect-hash` stimmt nicht, Exit 3).
+    Conflict { message: String, hint: Option<String> },
     /// Etwas wurde nicht gefunden (`what` z. B. „Notiz“, `query` die Eingabe).
     NotFound { what: &'static str, query: String, suggestions: Vec<String> },
     /// Adresse passt auf mehrere Ziele.
@@ -41,6 +45,8 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Error::Usage { .. } => "usage",
+            Error::SecretSuspect { .. } => "secret-suspect",
+            Error::Conflict { .. } => "conflict",
             Error::NotFound { .. } => "not-found",
             Error::Ambiguous { .. } => "ambiguous",
             Error::ReadOnly { .. } => "read-only",
@@ -54,7 +60,7 @@ impl Error {
     pub fn exit_code(&self) -> i32 {
         match self {
             Error::NotFound { .. } => exit::NOT_FOUND,
-            Error::Usage { .. } | Error::Ambiguous { .. } => exit::USAGE,
+            Error::Usage { .. } | Error::Ambiguous { .. } | Error::SecretSuspect { .. } => exit::USAGE,
             Error::ReadOnly { .. } => exit::READ_ONLY,
             _ => exit::VAULT,
         }
@@ -63,12 +69,18 @@ impl Error {
     /// Wie man den Fehler behebt (für `hint:`).
     pub fn hint(&self) -> Option<String> {
         match self {
-            Error::Usage { hint, .. } | Error::Vault { hint, .. } | Error::Index { hint, .. } => hint.clone(),
+            Error::Usage { hint, .. } | Error::Conflict { hint, .. } | Error::Vault { hint, .. } | Error::Index { hint, .. } => hint.clone(),
+            Error::SecretSuspect { .. } => {
+                Some("Geheimnis entfernen oder bewusst mit --allow-secret-suspect schreiben".into())
+            }
             Error::NotFound { suggestions, .. } if !suggestions.is_empty() => {
                 Some(format!("meintest du: {}", suggestions.join(" | ")))
             }
             Error::NotFound { what, .. } => Some(format!("{what} mit `wb search <Begriffe>` suchen")),
-            Error::Ambiguous { candidates, .. } => Some(format!("genauer angeben: {}", candidates.join(" | "))),
+            Error::Ambiguous { candidates, .. } => {
+                let shown: Vec<&str> = candidates.iter().take(8).map(String::as_str).collect();
+                Some(format!("genauer angeben: {}", shown.join(" | ")))
+            }
             Error::ReadOnly { hint: Some(h), .. } => Some(h.clone()),
             Error::ReadOnly { .. } => Some("ohne --read-only bzw. WB_READONLY in einem beschreibbaren Vault ausführen".into()),
             Error::Io { source, .. } => Some(
@@ -112,9 +124,29 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Usage { message, .. } => write!(f, "{message}"),
+            Error::SecretSuspect { findings } => {
+                write!(f, "möglicher Geheimnis-Verdacht vor dem Schreiben blockiert: ")?;
+                const MAX_SHOW: usize = 10;
+                for (i, (line, cls)) in findings.iter().take(MAX_SHOW).enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "Zeile {line} ({cls})")?;
+                }
+                if findings.len() > MAX_SHOW {
+                    write!(f, " (+{} weitere)", findings.len() - MAX_SHOW)?;
+                }
+                Ok(())
+            }
+            Error::Conflict { message, .. } => write!(f, "{message}"),
             Error::NotFound { what, query, .. } => write!(f, "{what} nicht gefunden: {query}"),
             Error::Ambiguous { what, query, candidates } => {
-                write!(f, "{what} mehrdeutig: {query} ({} Kandidaten)", candidates.len())
+                const MAX_SHOW: usize = 8;
+                if candidates.len() > MAX_SHOW {
+                    write!(f, "{what} mehrdeutig: {query} ({MAX_SHOW} von {} Kandidaten angezeigt)", candidates.len())
+                } else {
+                    write!(f, "{what} mehrdeutig: {query} ({} Kandidaten)", candidates.len())
+                }
             }
             Error::ReadOnly { action, .. } => write!(f, "Nur-Lese-Modus: {action} verweigert"),
             Error::Vault { message, .. } => write!(f, "{message}"),

@@ -29,11 +29,16 @@ pub enum View {
     Search,
     Reader,
     Graph,
+    Findings,
+    Journal,
 }
 
 impl View {
     pub fn all() -> [View; 4] {
         [View::Overview, View::Project, View::Search, View::Graph]
+    }
+    pub fn all_extended() -> [View; 6] {
+        [View::Overview, View::Project, View::Search, View::Graph, View::Findings, View::Journal]
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -42,6 +47,8 @@ impl View {
             View::Search => "search",
             View::Reader => "reader",
             View::Graph => "graph",
+            View::Findings => "findings",
+            View::Journal => "journal",
         }
     }
 }
@@ -59,6 +66,8 @@ pub enum Loc {
     Search,
     Reader { path: String, scroll: usize },
     Graph { level: Level, focus: String, depth: u8 },
+    Findings,
+    Journal,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -115,10 +124,54 @@ pub struct ProjectState {
     pub sel: Option<String>,
 }
 
+/// Statusfilter für die Suche (umschaltbar per Strg-S).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SearchStatusFilter {
+    /// Alle Status einschließlich `superseded` (Standard).
+    #[default]
+    All,
+    /// Überholte Notizen (`status: superseded`) ausblenden.
+    HideSuperseded,
+    /// Nur Notizen mit `status: active`.
+    ActiveOnly,
+    /// Nur überholte Notizen (`status: superseded`).
+    SupersededOnly,
+}
+
+impl SearchStatusFilter {
+    pub fn next(self) -> Self {
+        match self {
+            SearchStatusFilter::All => SearchStatusFilter::HideSuperseded,
+            SearchStatusFilter::HideSuperseded => SearchStatusFilter::ActiveOnly,
+            SearchStatusFilter::ActiveOnly => SearchStatusFilter::SupersededOnly,
+            SearchStatusFilter::SupersededOnly => SearchStatusFilter::All,
+        }
+    }
+
+    pub fn pill(self) -> &'static str {
+        match self {
+            SearchStatusFilter::All => "all status",
+            SearchStatusFilter::HideSuperseded => "no superseded",
+            SearchStatusFilter::ActiveOnly => "active",
+            SearchStatusFilter::SupersededOnly => "superseded",
+        }
+    }
+
+    pub fn tag(self) -> &'static str {
+        match self {
+            SearchStatusFilter::All => "all status",
+            SearchStatusFilter::HideSuperseded => "no superseded",
+            SearchStatusFilter::ActiveOnly => "active only",
+            SearchStatusFilter::SupersededOnly => "superseded only",
+        }
+    }
+}
+
 pub struct SearchState {
     pub query: String,
     /// 0 alle, 1 Themen, 2 Quellen
     pub filter: u8,
+    pub status_filter: SearchStatusFilter,
     pub hits: Vec<SearchHit>,
     pub sel: usize,
     pub total_unfiltered: usize,
@@ -138,6 +191,61 @@ pub struct GraphState {
     pub sel: Option<String>,
 }
 
+/// Schweregradfilter der Findings-Ansicht.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SeverityFilter {
+    #[default]
+    All,
+    Error,
+    Warning,
+    Info,
+}
+
+impl SeverityFilter {
+    pub fn next(self) -> Self {
+        match self {
+            SeverityFilter::All => SeverityFilter::Error,
+            SeverityFilter::Error => SeverityFilter::Warning,
+            SeverityFilter::Warning => SeverityFilter::Info,
+            SeverityFilter::Info => SeverityFilter::All,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            SeverityFilter::All => SeverityFilter::Info,
+            SeverityFilter::Error => SeverityFilter::All,
+            SeverityFilter::Warning => SeverityFilter::Error,
+            SeverityFilter::Info => SeverityFilter::Warning,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SeverityFilter::All => "all",
+            SeverityFilter::Error => "error",
+            SeverityFilter::Warning => "warn",
+            SeverityFilter::Info => "info",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct FindingsState {
+    pub severity: SeverityFilter,
+    pub rule: Option<String>,
+    pub sel: usize,
+}
+
+#[derive(Default)]
+pub struct JournalState {
+    pub project: Option<String>,
+    pub query: String,
+    pub editing: bool,
+    pub oldest_first: bool,
+    pub sel: usize,
+}
+
 pub struct App<'a> {
     pub(crate) src: &'a dyn DataSource,
     pub theme: Theme,
@@ -148,11 +256,15 @@ pub struct App<'a> {
     pub(crate) projects: Vec<ProjectInfo>,
     pub(crate) edges: Vec<ProjectEdge>,
     pub(crate) series: Vec<u16>,
+    pub(crate) findings: Vec<FindingRow>,
+    pub(crate) journal: Vec<JournalRow>,
     pub(crate) ov: OverviewState,
     pub(crate) pm: ProjectState,
     pub(crate) se: SearchState,
     pub(crate) rd: ReaderState,
     pub(crate) gr: GraphState,
+    pub(crate) fi: FindingsState,
+    pub(crate) jn: JournalState,
     pub(crate) docs: RefCell<HashMap<String, Option<Rc<NoteDoc>>>>,
     pub(crate) links: RefCell<HashMap<String, Rc<NoteLinks>>>,
     pub(crate) help: bool,
@@ -164,6 +276,14 @@ pub struct App<'a> {
     pub(crate) message: Option<String>,
     /// Statische Ausgabe: keine Auswahlmarkierung, kein Rollen.
     pub(crate) plain: bool,
+    /// Höchstzahl Zeilen in `wb stats` (`None` = alle).
+    pub(crate) plain_limit: Option<usize>,
+    /// Optionaler Statusfilter in `wb stats`.
+    pub(crate) plain_status: Option<String>,
+    /// Nur Projekte mit Befunden in `wb stats`.
+    pub(crate) plain_findings_only: bool,
+    /// Optionale erweiterte Sortierung für `wb stats` (z. B. `notes`, `tokens`).
+    pub(crate) plain_sort: Option<crate::stats::StatsSort>,
 }
 
 /// Fenster der Heatmap im Datenabruf: reicht für 26 Wochen plus angebrochene Woche.
@@ -181,11 +301,22 @@ impl<'a> App<'a> {
             projects: Vec::new(),
             edges: Vec::new(),
             series: Vec::new(),
+            findings: Vec::new(),
+            journal: Vec::new(),
             ov: OverviewState { sel: None, sort: OvSort::Activity, reverse: false, hide_inactive: false },
             pm: ProjectState { name: None, notes: Vec::new(), sort: NoteSort::Recent, sel: None },
-            se: SearchState { query: String::new(), filter: 0, hits: Vec::new(), sel: 0, total_unfiltered: 0 },
+            se: SearchState {
+                query: String::new(),
+                filter: 0,
+                status_filter: SearchStatusFilter::All,
+                hits: Vec::new(),
+                sel: 0,
+                total_unfiltered: 0,
+            },
             rd: ReaderState { path: None, scroll: 0, focus_links: false, link_sel: 0 },
             gr: GraphState { level: Level::Notes, focus: None, depth: 1, sel: None },
+            fi: FindingsState::default(),
+            jn: JournalState::default(),
             docs: RefCell::new(HashMap::new()),
             links: RefCell::new(HashMap::new()),
             help: false,
@@ -194,6 +325,10 @@ impl<'a> App<'a> {
             pending_editor: None,
             message: None,
             plain: false,
+            plain_limit: Some(crate::stats::STATS_ROWS),
+            plain_status: None,
+            plain_findings_only: false,
+            plain_sort: None,
         };
         app.reload();
         app
@@ -212,6 +347,8 @@ impl<'a> App<'a> {
         self.projects = self.src.projects();
         self.edges = self.src.project_edges();
         self.series = self.src.activity(SERIES_DAYS);
+        self.findings = self.src.findings_list();
+        self.journal = self.src.journal_entries();
         self.docs.borrow_mut().clear();
         self.links.borrow_mut().clear();
         if let Some(name) = self.pm.name.clone() {
@@ -221,11 +358,26 @@ impl<'a> App<'a> {
         if self.ov.sel.as_ref().map(|s| !self.projects.iter().any(|p| &p.name == s)).unwrap_or(true) {
             self.ov.sel = order.first().map(|&i| self.projects[i].name.clone());
         }
+        let fi_len = self.fi_order().len();
+        self.fi.sel = self.fi.sel.min(fi_len.saturating_sub(1));
+        let jn_len = self.jn_order().len();
+        self.jn.sel = self.jn.sel.min(jn_len.saturating_sub(1));
         self.refresh_search();
     }
 
     pub fn view(&self) -> View {
         self.view
+    }
+
+    pub fn reader_scroll(&self) -> usize {
+        self.rd.scroll
+    }
+
+    pub(crate) fn show_extra_tabs(&self) -> bool {
+        self.src.has_extended_views()
+            || !self.findings.is_empty()
+            || !self.journal.is_empty()
+            || matches!(self.view, View::Findings | View::Journal)
     }
 
     // ---------- Daten mit Zwischenspeicher ----------
@@ -265,6 +417,8 @@ impl<'a> App<'a> {
                 focus: self.gr.focus.clone().unwrap_or_default(),
                 depth: self.gr.depth,
             },
+            View::Findings => Loc::Findings,
+            View::Journal => Loc::Journal,
         }
     }
 
@@ -291,6 +445,11 @@ impl<'a> App<'a> {
                 self.gr.depth = depth;
                 self.gr.sel = None;
                 self.view = View::Graph;
+            }
+            Loc::Findings => self.view = View::Findings,
+            Loc::Journal => {
+                self.jn.editing = false;
+                self.view = View::Journal;
             }
         }
     }
@@ -348,6 +507,8 @@ impl<'a> App<'a> {
                 let (level, focus) = self.default_graph_focus();
                 self.go(Loc::Graph { level, focus, depth: self.gr.depth });
             }
+            View::Findings => self.go(Loc::Findings),
+            View::Journal => self.go(Loc::Journal),
         }
     }
 
@@ -393,7 +554,7 @@ impl<'a> App<'a> {
             self.quit = true;
             return;
         }
-        let typing = self.view == View::Search;
+        let typing = self.view == View::Search || (self.view == View::Journal && self.jn.editing);
         let a = self.area.get();
         if a.width < MIN_W || a.height < MIN_H {
             // Unter der Mindestgröße sieht man nichts: nur Ende bleibt (dieselbe Grenze wie in `render`)
@@ -425,6 +586,8 @@ impl<'a> App<'a> {
             KeyCode::F(3) => return self.show(View::Search),
             KeyCode::F(4) => return self.show(View::Graph),
             KeyCode::F(5) => return self.open_help(),
+            KeyCode::F(6) => return self.show(View::Findings),
+            KeyCode::F(7) => return self.show(View::Journal),
             _ => {}
         }
         if !typing {
@@ -438,7 +601,9 @@ impl<'a> App<'a> {
                 KeyCode::Char('2') => return self.show(View::Project),
                 KeyCode::Char('3') => return self.show(View::Search),
                 KeyCode::Char('4') => return self.show(View::Graph),
-                KeyCode::Char('/') => return self.open_search(""),
+                KeyCode::Char('5') => return self.show(View::Findings),
+                KeyCode::Char('6') => return self.show(View::Journal),
+                KeyCode::Char('/') if self.view != View::Journal => return self.open_search(""),
                 KeyCode::Char('r') => {
                     self.refresh();
                     self.message = Some("✓ data reloaded".into());
@@ -459,6 +624,8 @@ impl<'a> App<'a> {
             View::Search => self.search_key(key),
             View::Reader => self.reader_key(key),
             View::Graph => self.graph_key(key),
+            View::Findings => self.findings_key(key),
+            View::Journal => self.journal_key(key),
         }
     }
 
@@ -490,6 +657,13 @@ impl<'a> App<'a> {
                 .as_deref()
                 .and_then(|n| self.project(n))
                 .and_then(|p| p.overview.clone()),
+            View::Findings => self.findings_selected().map(|f| f.path.clone()),
+            View::Journal => self.journal_selected().and_then(|r| {
+                r.target
+                    .as_deref()
+                    .and_then(|raw| self.src.resolve_note(raw).map(|(p, _)| p))
+                    .or_else(|| (!r.file.is_empty()).then(|| r.file.clone()))
+            }),
         }
     }
 
@@ -516,38 +690,11 @@ impl<'a> App<'a> {
         }
         let g = theme.glyphs();
         // Zeile 0: Reiter; Zeile 1: Kernaussage
-        let mut x = area.x + 1;
-        x = put(buf, x, area.y, "wb", 2, theme.title());
-        x += 2;
         let active = match self.view {
             View::Reader => View::Search,
             v => v,
         };
-        for (i, (v, label)) in [
-            (View::Overview, "Overview"),
-            (View::Project, "Project"),
-            (View::Search, "Search"),
-            (View::Graph, "Graph"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            // aktiv: Ziffer hellgrün, Name weiß, fett und unterstrichen; inaktiv: Ziffer weiß, Name gedämpft.
-            // Ohne Farbe bleibt der ganze Reiter invertiert.
-            let text = format!(" {} {} ", i + 1, label);
-            let on = *v == active;
-            if theme.color {
-                let digit = if on { theme.tab_digit_active() } else { theme.tab_digit() };
-                let name = if on { theme.tab_active() } else { theme.dim() };
-                put(buf, x + 1, area.y, &(i + 1).to_string(), 1, digit);
-                put(buf, x + 3, area.y, label, width(label), name);
-                x += text.chars().count() as u16;
-            } else {
-                let style = if on { theme.tab_active() } else { theme.dim() };
-                x = put(buf, x, area.y, &text, text.chars().count(), style);
-            }
-            x += 1;
-        }
+        let x = ui::draw_tabs(buf, area, active, self.show_extra_tabs(), &theme);
         let label = self.src.label();
         let lw = width(&label) as u16;
         if x + lw + 2 < area.x + area.width {
@@ -569,14 +716,17 @@ impl<'a> App<'a> {
             View::Search => self.search_draw(body, buf),
             View::Reader => self.reader_draw(body, buf),
             View::Graph => self.graph_draw(body, buf),
+            View::Findings => self.findings_draw(body, buf),
+            View::Journal => self.journal_draw(body, buf),
         }
 
         let foot = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
         if let Some(m) = &self.message {
             put(buf, foot.x + 1, foot.y, m, foot.width as usize - 2, theme.success());
         } else {
-            // Beim Tippen (Suche) wirken `?` und `q` als Zeichen: dort gelten F5 und Strg-C
-            let tail: [(&str, &str); 2] = if self.view == View::Search { [("F5", "help"), ("Ctrl-C", "quit")] } else { [("?", "help"), ("q", "quit")] };
+            // Beim Tippen (Suche / Journal-Filter) wirken `?` und `q` als Zeichen: dort gelten F5 und Strg-C
+            let typing = self.view == View::Search || (self.view == View::Journal && self.jn.editing);
+            let tail: [(&str, &str); 2] = if typing { [("F5", "help"), ("Ctrl-C", "quit")] } else { [("?", "help"), ("q", "quit")] };
             ui::footer(buf, foot, &self.hints(), &tail, &theme);
         }
         if self.help {
@@ -607,6 +757,8 @@ impl<'a> App<'a> {
             View::Search => self.search_headline(),
             View::Reader => self.reader_headline(),
             View::Graph => self.graph_headline(),
+            View::Findings => self.findings_headline(),
+            View::Journal => self.journal_headline(),
         }
     }
 
@@ -617,28 +769,49 @@ impl<'a> App<'a> {
             View::Search => self.search_hints(),
             View::Reader => self.reader_hints(),
             View::Graph => self.graph_hints(),
+            View::Findings => self.findings_hints(),
+            View::Journal => self.journal_hints(),
         }
     }
 
     /// Tasten, die im aktuellen Zustand wirken (nur sie stehen in der Hilfe, §16.5).
     pub(crate) fn help_lines(&self) -> Vec<(&'static str, &'static str)> {
-        let typing = self.view == View::Search;
+        let typing = self.view == View::Search || (self.view == View::Journal && self.jn.editing);
         let mut v: Vec<(&'static str, &'static str)> = Vec::new();
-        if typing {
-            v.push(("F1–F4", "Overview · Project · Search · Graph"));
+        if self.view == View::Search {
+            v.push(("F1–F4, F6–F7", "Overview · Project · Search · Graph · Findings · Journal"));
             v.push(("Text", "type search terms (umlauts and case don't matter)"));
             v.push(("Backspace", "delete a character    Ctrl-U clear all"));
             v.push(("↑ ↓", "select hit (also Ctrl-N / Ctrl-P)"));
             v.push(("PgUp PgDn", "page    Home/End first/last"));
             v.push(("Tab", "next type filter    Shift-Tab previous"));
+            v.push(("Ctrl-S", "cycle status filter (all / no superseded / active / superseded)"));
             v.push(("Enter", "open hit in the reader"));
             v.push(("Esc", "clear input, go back when empty"));
             v.push(("F5", "this help"));
             v.push(("Ctrl-C", "quit (`q` and `?` are characters here)"));
             return v;
         }
-        v.push(("1 2 3 4", "Overview · Project · Search · Graph (also F1–F4)"));
-        v.push(("/", "open search"));
+        if typing {
+            v.push(("F1–F4, F6–F7", "Overview · Project · Search · Graph · Findings · Journal"));
+            v.push(("Text", "filter journal entries (text, project, note, date)"));
+            v.push(("Backspace", "delete a character    Ctrl-U clear all"));
+            v.push(("↑ ↓", "select entry (also Ctrl-N / Ctrl-P)"));
+            v.push(("Tab", "next project filter    Shift-Tab previous"));
+            v.push(("Enter", "open referenced note in the reader"));
+            v.push(("Esc", "finish editing filter"));
+            v.push(("F5", "this help"));
+            v.push(("Ctrl-C", "quit (`q` and `?` are characters here)"));
+            return v;
+        }
+        if self.show_extra_tabs() {
+            v.push(("1–6", "Overview · Project · Search · Graph · Findings · Journal"));
+        } else {
+            v.push(("1 2 3 4", "Overview · Project · Search · Graph (also F1–F4)"));
+        }
+        if self.view != View::Journal {
+            v.push(("/", "open search"));
+        }
         match self.view {
             View::Overview => {
                 v.push(("↑ ↓ j k", "select    PgUp/PgDn page    Home/End first/last"));
@@ -681,6 +854,25 @@ impl<'a> App<'a> {
                 if self.gr.level == Level::Projects {
                     v.push(("Tab", "next project    Shift-Tab previous"));
                 }
+                v.push(("Esc", "back (history)"));
+                v.push(("e", "open note in editor ($VISUAL, $EDITOR)"));
+            }
+            View::Findings => {
+                v.push(("↑ ↓ j k", "select    PgUp/PgDn page    Home/End first/last"));
+                v.push(("Enter", "jump to note & line in reader"));
+                v.push(("f Tab", "cycle severity filter (all / error / warn / info)"));
+                v.push(("c", "cycle rule code filter"));
+                v.push(("x", "clear filters"));
+                v.push(("Esc", "back (history)"));
+                v.push(("e", "open note in editor ($VISUAL, $EDITOR)"));
+            }
+            View::Journal => {
+                v.push(("↑ ↓ j k", "select    PgUp/PgDn page    Home/End first/last"));
+                v.push(("Enter", "open referenced note in reader"));
+                v.push(("/ f", "filter timeline by text"));
+                v.push(("p Tab", "cycle project filter"));
+                v.push(("s", "toggle order (newest / oldest)"));
+                v.push(("x", "clear filters"));
                 v.push(("Esc", "back (history)"));
                 v.push(("e", "open note in editor ($VISUAL, $EDITOR)"));
             }

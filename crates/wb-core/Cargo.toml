@@ -15,6 +15,10 @@ walkdir.workspace = true
 same-file.workspace = true
 blake3.workspace = true
 serde.workspace = true
+pulldown-cmark.workspace = true
+petgraph.workspace = true
+aho-corasick.workspace = true
+similar.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

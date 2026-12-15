@@ -850,3 +850,60 @@ fn context_cwd_takes_the_longest_path_and_names_commands_when_ambiguous() {
     let o = fx.wb(&["context", "Zwilling Zwei"]);
     assert!(out(&o).starts_with("project=Zwilling Zwei "), "{}", err(&o));
 }
+
+#[test]
+fn upg06_handoff_batch_read_and_formats_obey_contract() {
+    let fx = fixture();
+    let idx2 = fx.root.join("index-upg06");
+    assert!(cmd(&fx.vault, &idx2).args(["sync"]).output().unwrap().status.success());
+
+    // 1. Zwei Indexe stimmen bytegleich für handoff (ohne .git), batch read und alle `--format`-Modi überein
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["read", "Messung#Stand", "Messung#Belege"],
+        vec!["read", "Messung#1,2"],
+        vec!["read", "Messung", "--tail", "4"],
+        vec!["read", "Messung#Stand", "Messung#Belege", "--json"],
+        vec!["handoff", "demo"],
+        vec!["handoff", "demo", "--json"],
+        vec!["search", "Größe", "--format", "json-utf8"],
+        vec!["search", "Okapi", "--format", "jsonl"],
+        vec!["search", "Okapi", "--format", "paths"],
+        vec!["stats", "--json"],
+        vec!["stats", "--sort", "size", "--limit", "5", "--json"],
+    ];
+    for args in &cases {
+        let a = fx.wb(args);
+        let b = cmd(&fx.vault, &idx2).args(args).output().unwrap();
+        assert!(a.status.success(), "{args:?}: {}", err(&a));
+        assert_eq!(a.stdout, b.stdout, "{args:?}: zwei Indexe müssen bytegleich sein");
+        assert!(!a.stdout.contains(&b'\r'), "nur LF: {args:?}");
+        if args.contains(&"--json") {
+            assert!(a.stdout.is_ascii(), "JSON bleibt reines ASCII: {args:?}");
+            let _: serde_json::Value = serde_json::from_slice(&a.stdout).unwrap();
+        }
+    }
+    // Ohne `.git`: handoff liefert sauber `dirty=[]`, kein Fehler
+    let hj: serde_json::Value = serde_json::from_slice(&fx.wb(&["handoff", "demo", "--json"]).stdout).unwrap();
+    assert_eq!(hj["project"], "Demo");
+    assert_eq!(hj["dirty_total"], 0);
+    assert!(hj["dirty"].as_array().unwrap().is_empty());
+
+    // 2. Hartes Budget auf handoff & batch read
+    for base in [
+        vec!["read", "Messung#Stand", "Messung#Belege"],
+        vec!["read", "Messung#Stand", "Messung#Belege", "--json"],
+        vec!["handoff", "demo"],
+        vec!["handoff", "demo", "--json"],
+    ] {
+        for budget in [1u32, 60, 120, 250, 1500] {
+            let b = budget.to_string();
+            let mut args = base.clone();
+            args.extend(["--budget", &b]);
+            let o = fx.wb(&args);
+            assert!(o.status.success(), "{args:?}: {}", err(&o));
+            let s = out(&o);
+            let cap = announced_budget(&s, budget);
+            assert!(price(&s) <= cap, "{args:?}: Preis {} > Budget {cap}\n{s}", price(&s));
+        }
+    }
+}

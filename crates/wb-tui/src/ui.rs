@@ -127,6 +127,85 @@ pub fn finding_cells(f: &Findings, theme: &Theme) -> Spans {
 
 pub const FINDING_HEADER: &str = "S L D O";
 
+/// Stil für den Schweregrad eines Einzelbefunds (`ERR`, `WRN`, `INF`).
+pub fn severity_style(sev: FindingSeverity, theme: &Theme) -> Style {
+    match sev {
+        FindingSeverity::Error => theme.finding(2),
+        FindingSeverity::Warning => theme.finding(0),
+        FindingSeverity::Info => theme.finding(3),
+    }
+}
+
+/// Zeichnet die Reiterleiste in Zeile `area.y` und gibt die nächste freie x-Spalte zurück.
+/// Mit `extra == false` bleiben die 4 Standardreiter bytegenau identisch zu den Schnappschüssen.
+pub fn draw_tabs(
+    buf: &mut Buffer,
+    area: Rect,
+    active: crate::app::View,
+    extra: bool,
+    theme: &Theme,
+) -> u16 {
+    use crate::app::View;
+    let mut x = area.x + 1;
+    x = put(buf, x, area.y, "wb", 2, theme.title());
+    x += 2;
+    let base: [(View, &str); 4] = [
+        (View::Overview, "Overview"),
+        (View::Project, "Project"),
+        (View::Search, "Search"),
+        (View::Graph, "Graph"),
+    ];
+    let extended_full: [(View, &str); 6] = [
+        (View::Overview, "Overview"),
+        (View::Project, "Project"),
+        (View::Search, "Search"),
+        (View::Graph, "Graph"),
+        (View::Findings, "Findings"),
+        (View::Journal, "Journal"),
+    ];
+    let extended_compact: [(View, &str); 6] = [
+        (View::Overview, "Ov"),
+        (View::Project, "Proj"),
+        (View::Search, "Srch"),
+        (View::Graph, "Grph"),
+        (View::Findings, "Find"),
+        (View::Journal, "Jrnl"),
+    ];
+    let tabs: &[(View, &str)] = if !extra {
+        &base
+    } else if area.width >= 76 {
+        &extended_full
+    } else {
+        &extended_compact
+    };
+    let end = area.x + area.width;
+    for (i, (v, label)) in tabs.iter().enumerate() {
+        let text = format!(" {} {} ", i + 1, label);
+        let tw = text.chars().count() as u16;
+        if x >= end {
+            break;
+        }
+        let room = (end - x) as usize;
+        let on = *v == active;
+        if theme.color {
+            let digit = if on { theme.tab_digit_active() } else { theme.tab_digit() };
+            let name = if on { theme.tab_active() } else { theme.dim() };
+            if room > 1 {
+                put(buf, x + 1, area.y, &(i + 1).to_string(), 1, digit);
+            }
+            if room > 3 {
+                put(buf, x + 3, area.y, label, width(label).min(room - 3), name);
+            }
+            x = (x + tw).min(end);
+        } else {
+            let style = if on { theme.tab_active() } else { theme.dim() };
+            x = put(buf, x, area.y, &text, (tw as usize).min(room), style);
+        }
+        x = (x + 1).min(end);
+    }
+    x
+}
+
 /// Fußzeile aus Tastenpaaren. `tail` (z. B. Hilfe, Ende) bleibt immer stehen.
 pub fn footer(buf: &mut Buffer, r: Rect, hints: &[(&str, &str)], tail: &[(&str, &str)], theme: &Theme) {
     if r.height == 0 || r.width == 0 {

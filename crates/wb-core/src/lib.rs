@@ -13,12 +13,15 @@
 pub mod error;
 pub mod frontmatter;
 pub mod fsutil;
+pub mod graph;
 pub mod journal;
 pub mod links;
 pub mod markdown;
 pub mod model;
 pub mod note;
+pub mod query_parser;
 pub mod secrets;
+pub mod synonyms;
 pub mod text;
 mod vault;
 
@@ -34,8 +37,8 @@ pub use write::{is_bidi_control, local_time, local_today};
 pub use error::{Error, Result, exit};
 pub use frontmatter::{FmEntry, FmProblem, FmValue, Frontmatter, FrontmatterState};
 pub use model::*;
-/// UTC-Datum `JJJJ-MM-TT` zu Sekunden seit 1970.
-pub use query::{date_of_mtime as date_of_secs, days_from_date};
+/// UTC-Datum `JJJJ-MM-TT` zu Sekunden seit 1970 sowie relative Datumsangaben (`7d`, `2w`, …).
+pub use query::{date_of_mtime as date_of_secs, days_from_date, parse_date_or_relative};
 pub use note::{ParsedNote, parse_note};
 pub use vault::{OpenOptions, ReadView, Vault, split_address};
 

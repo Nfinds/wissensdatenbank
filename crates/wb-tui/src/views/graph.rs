@@ -57,8 +57,13 @@ impl App<'_> {
             Level::Notes => {
                 let l = self.links_of(id);
                 let src = if outgoing { &l.out } else { &l.inc };
-                let mut v: Vec<&Link> = src.iter().collect();
+                let mut v: Vec<&Link> = src
+                    .iter()
+                    .filter(|k| k.kind == LinkKind::Ok && k.path != id)
+                    .collect();
                 v.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.title.cmp(&b.title)));
+                let mut seen: HashSet<&str> = HashSet::new();
+                v.retain(|k| seen.insert(k.path.as_str()));
                 v.into_iter()
                     .map(|k| Nbr {
                         id: k.path.clone(),
@@ -473,7 +478,13 @@ impl App<'_> {
             Level::Notes => match self.doc(&focus) {
                 Some(d) => {
                     let l = self.links_of(&focus);
-                    format!("{} · {} incoming · {} outgoing", d.info.title, l.inc.len(), l.out.len())
+                    let out_ok: HashSet<&str> = l
+                        .out
+                        .iter()
+                        .filter(|k| k.kind == LinkKind::Ok && k.path != focus)
+                        .map(|k| k.path.as_str())
+                        .collect();
+                    format!("{} · {} incoming · {} outgoing", d.info.title, l.inc.len(), out_ok.len())
                 }
                 None => "No note in focus".to_string(),
             },

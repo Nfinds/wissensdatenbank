@@ -43,6 +43,12 @@ impl App<'_> {
             2 => hits.retain(|h| h.ntype == NoteType::Source),
             _ => {}
         }
+        match self.se.status_filter {
+            SearchStatusFilter::All => {}
+            SearchStatusFilter::HideSuperseded => hits.retain(|h| h.status != Some(Status::Superseded)),
+            SearchStatusFilter::ActiveOnly => hits.retain(|h| h.status == Some(Status::Active)),
+            SearchStatusFilter::SupersededOnly => hits.retain(|h| h.status == Some(Status::Superseded)),
+        }
         self.se.sel = prev
             .and_then(|(p, l)| hits.iter().position(|h| h.path == p && h.line_start == l))
             .unwrap_or(0);
@@ -50,20 +56,24 @@ impl App<'_> {
     }
 
     pub(crate) fn search_headline(&self) -> String {
+        let st_tail = match self.se.status_filter {
+            SearchStatusFilter::All => String::new(),
+            f => format!(" · {}", f.tag()),
+        };
         let q = self.se.query.trim();
         if q.is_empty() {
-            return format!("Recently changed · {} notes · type to search", self.se.hits.len());
+            return format!("Recently changed · {} notes · type to search{st_tail}", self.se.hits.len());
         }
         let n = self.se.hits.len();
         if n == 0 {
-            return format!("“{q}” · no hits");
+            return format!("“{q}” · no hits{st_tail}");
         }
         let mut projects: Vec<&str> = self.se.hits.iter().filter_map(|h| h.project.as_deref()).collect();
         projects.sort();
         projects.dedup();
         let more = if self.se.total_unfiltered >= LIMIT { "+" } else { "" };
         let proj = if projects.len() == 1 { "1 project".to_string() } else { format!("{} projects", projects.len()) };
-        format!("“{q}” · {n}{more} {} in {proj}", if n == 1 { "hit" } else { "hits" })
+        format!("“{q}” · {n}{more} {} in {proj}{st_tail}", if n == 1 { "hit" } else { "hits" })
     }
 
     pub(crate) fn search_hints(&self) -> Vec<(&'static str, &'static str)> {
@@ -79,6 +89,10 @@ impl App<'_> {
             KeyCode::Char('p') if ctrl => self.se.sel = self.se.sel.saturating_sub(1),
             KeyCode::Char('u') if ctrl => {
                 self.se.query.clear();
+                self.refresh_search();
+            }
+            KeyCode::Char('s') | KeyCode::Char('S') if ctrl => {
+                self.se.status_filter = self.se.status_filter.next();
                 self.refresh_search();
             }
             KeyCode::Char(c) if !ctrl => {
@@ -128,12 +142,18 @@ impl App<'_> {
         // Eingabezeile
         let prompt = format!("{} ", g.arrow);
         let x = put(buf, body.x + 1, body.y, &prompt, 2, theme.accent());
-        let qw = body.width.saturating_sub(24) as usize;
+        let st_pill = match self.se.status_filter {
+            SearchStatusFilter::All => None,
+            f => Some(format!(" {} ", f.pill())),
+        };
+        let extra_w = st_pill.as_ref().map(|s| s.chars().count() as u16 + 1).unwrap_or(0);
+        let qw = body.width.saturating_sub(24 + extra_w) as usize;
         let q = truncate(&self.se.query, qw, g.ellipsis);
         let x = put(buf, x, body.y, &q, qw, theme.title());
         put(buf, x, body.y, &g.cursor.to_string(), 1, theme.accent());
         if self.se.query.is_empty() {
-            put(buf, x + 1, body.y, "type to search …", 16, theme.dim());
+            let hint_w = if st_pill.is_some() { 16.min(qw.saturating_sub(1)) } else { 16 };
+            put(buf, x + 1, body.y, "type to search …", hint_w, theme.dim());
         }
         // Filter rechts
         let mut fx = body.x + body.width;
@@ -145,6 +165,13 @@ impl App<'_> {
             }
             fx -= tw;
             put(buf, fx, body.y, &t, tw as usize, if i as u8 == self.se.filter { theme.tab_active() } else { theme.dim() });
+        }
+        if let Some(pill) = st_pill {
+            let pw = pill.chars().count() as u16;
+            if fx >= body.x + pw + 3 {
+                fx -= pw + 1;
+                put(buf, fx, body.y, &pill, pw as usize, theme.tab_active());
+            }
         }
 
         let wide = body.width >= 100;

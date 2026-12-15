@@ -1,5 +1,5 @@
 //! Menschen-Ebene der Wissensbank: ratatui-Ansichten, Headless-Schnappschüsse, statische Übersicht.
-//! Entwurf und Begründungen: `docs/TUI.md`.
+//! Entwurf und Begründungen: `Docs/TUI.md`.
 
 mod app;
 #[cfg(feature = "core")]
@@ -17,9 +17,10 @@ pub mod theme;
 mod ui;
 mod views;
 
-pub use app::{App, Level, View};
+pub use app::{App, Level, SearchStatusFilter, SeverityFilter, View};
 pub use model::*;
 pub use source::DataSource;
+pub use stats::{StatsOptions, StatsSort};
 pub use term::run;
 pub use theme::Theme;
 

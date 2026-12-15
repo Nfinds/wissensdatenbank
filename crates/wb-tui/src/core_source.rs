@@ -13,6 +13,7 @@ use wb_core as core;
 #[derive(Default)]
 struct Cache {
     findings: Option<HashMap<String, Findings>>,
+    findings_list: Option<Vec<model::FindingRow>>,
     edges: Option<Vec<model::ProjectEdge>>,
     sources: Option<u32>,
 }
@@ -69,6 +70,23 @@ fn kind(k: core::SectionKind) -> Sk {
     }
 }
 
+fn note_status(s: core::NoteStatus) -> model::Status {
+    match s {
+        core::NoteStatus::Active => model::Status::Active,
+        core::NoteStatus::Paused => model::Status::Paused,
+        core::NoteStatus::Done => model::Status::Done,
+        core::NoteStatus::Superseded => model::Status::Superseded,
+    }
+}
+
+fn severity(s: core::Severity) -> model::FindingSeverity {
+    match s {
+        core::Severity::Error => model::FindingSeverity::Error,
+        core::Severity::Warning => model::FindingSeverity::Warning,
+        core::Severity::Info => model::FindingSeverity::Info,
+    }
+}
+
 /// Vault-Adresse der Oberfläche (ohne `.md`) → Pfad des Kerns.
 fn to_core_path(path: &str) -> core::NotePath {
     core::NotePath::new(format!("{path}.md"))
@@ -105,17 +123,19 @@ impl<'v> CoreSource<'v> {
         }
     }
 
-    fn findings_map(&self) -> HashMap<String, Findings> {
-        if let Some(m) = &self.cache.borrow().findings {
-            return m.clone();
+    fn ensure_findings(&self) {
+        if self.cache.borrow().findings.is_some() {
+            return;
         }
-        let opts = core::CheckOptions { prefix: None, today: Some(self.today.get().to_string()), stale_days: Some(60) };
+        let opts = core::CheckOptions { prefix: None, today: Some(self.today.get().to_string()), stale_days: Some(60), ..Default::default() };
         let mut map: HashMap<String, Findings> = HashMap::new();
+        let mut rows: Vec<model::FindingRow> = Vec::new();
         if let Some(list) = self.note_error(self.vault.check(&opts)) {
             for f in list {
-                let e = map.entry(f.path.without_ext().to_string()).or_default();
+                let path_no_ext = f.path.without_ext().to_string();
+                let e = map.entry(path_no_ext.clone()).or_default();
                 match f.code.as_str() {
-                    "stale" => e.stale += 1,
+                    "stale" | "flagged-stale" | "expired" => e.stale += 1,
                     // zu lange Übersicht zählt wie eine zu große Notiz unter G
                     "note-large" | "overview-long" => e.oversize += 1,
                     "link-dead" => e.dead_links += 1,
@@ -124,10 +144,32 @@ impl<'v> CoreSource<'v> {
                     _ if f.severity != core::Severity::Info => e.other += 1,
                     _ => {}
                 }
+                rows.push(model::FindingRow {
+                    path: path_no_ext,
+                    project: f.path.project().map(str::to_string),
+                    line: f.line,
+                    code: f.code,
+                    severity: severity(f.severity),
+                    message: f.message,
+                    hint: f.hint,
+                });
             }
         }
-        self.cache.borrow_mut().findings = Some(map.clone());
-        map
+        rows.sort_by(|a, b| {
+            a.severity
+                .cmp(&b.severity)
+                .then_with(|| a.code.cmp(&b.code))
+                .then_with(|| a.path.cmp(&b.path))
+                .then_with(|| a.line.cmp(&b.line))
+        });
+        let mut cache = self.cache.borrow_mut();
+        cache.findings = Some(map);
+        cache.findings_list = Some(rows);
+    }
+
+    fn findings_map(&self) -> HashMap<String, Findings> {
+        self.ensure_findings();
+        self.cache.borrow().findings.clone().unwrap_or_default()
     }
 
     fn info(&self, m: &core::NoteMeta, mask: u8, findings: &HashMap<String, Findings>) -> model::NoteInfo {
@@ -147,11 +189,13 @@ impl<'v> CoreSource<'v> {
             links_out: m.links_out,
             links_in: m.links_in,
             findings: findings.get(&key).copied().unwrap_or_default(),
+            flagged_stale: m.flagged_stale.clone(),
+            flagged_reason: m.flagged_reason.clone(),
             path: key,
         }
     }
 
-    fn link_of(&self, p: &core::NotePath) -> Option<model::Link> {
+    fn link_of(&self, p: &core::NotePath, anchor: Option<String>) -> Option<model::Link> {
         let m = self.vault.meta(p).ok()?;
         Some(model::Link {
             path: m.path.without_ext().to_string(),
@@ -160,6 +204,8 @@ impl<'v> CoreSource<'v> {
             ntype: ntype(m.note_type),
             status: model::split_status(m.status.as_deref(), None).0,
             modified: date_of_secs(m.mtime),
+            anchor,
+            kind: model::LinkKind::Ok,
         })
     }
 
@@ -239,7 +285,8 @@ impl DataSource for CoreSource<'_> {
     }
 
     fn projects(&self) -> Vec<model::ProjectInfo> {
-        let Some(list) = self.note_error(self.vault.projects()) else { return Vec::new() };
+        let today_str = self.today.get().to_string();
+        let Some(list) = self.note_error(self.vault.projects_as_of(Some(&today_str))) else { return Vec::new() };
         let findings = self.findings_map();
         let monday = self.today.get().add(-(self.today.get().weekday() as i32));
         list.into_iter()
@@ -281,14 +328,11 @@ impl DataSource for CoreSource<'_> {
     fn notes(&self, project: &str) -> Vec<model::NoteInfo> {
         let filter = core::NoteFilter { project: Some(project.to_string()), ..Default::default() };
         let Some(list) = self.note_error(self.vault.notes(&filter)) else { return Vec::new() };
+        let masks = self.note_error(self.vault.section_kind_masks(project)).unwrap_or_default();
         let findings = self.findings_map();
         list.iter()
             .map(|m| {
-                let mask = self
-                    .vault
-                    .note(&m.path)
-                    .map(|n| n.sections.iter().fold(0u8, |a, s| a | kind(s.kind).bit()))
-                    .unwrap_or(0);
+                let mask = masks.get(m.path.as_str()).copied().unwrap_or(0);
                 self.info(m, mask, &findings)
             })
             .collect()
@@ -319,7 +363,7 @@ impl DataSource for CoreSource<'_> {
         if query.trim().is_empty() {
             return Vec::new();
         }
-        let q = core::SearchQuery { limit, per_note: 1, ..core::SearchQuery::new(query) };
+        let q = core::SearchQuery { limit, per_note: 1, include_superseded: true, ..core::SearchQuery::new(query) };
         // Eine Eingabe ohne verwertbare Begriffe (ein einzelnes Zeichen beim Tippen) ist kein Fehler des Kerns
         let res = match self.vault.search(&q) {
             Err(core::Error::Usage { .. }) => return Vec::new(),
@@ -335,7 +379,10 @@ impl DataSource for CoreSource<'_> {
                     title: meta.as_ref().map(|m| m.title.clone()).unwrap_or_else(|| h.path.stem().to_string()),
                     project: h.project,
                     ntype: ntype(h.note_type),
-                    status: meta.as_ref().and_then(|m| model::split_status(m.status.as_deref(), None).0),
+                    status: h
+                        .status
+                        .map(note_status)
+                        .or_else(|| meta.as_ref().and_then(|m| model::split_status(m.status.as_deref(), None).0)),
                     modified: meta.as_ref().and_then(|m| date_of_secs(m.mtime)),
                     section: if h.section_title.is_empty() { None } else { Some(h.section_title) },
                     line_start: h.line_start,
@@ -351,12 +398,49 @@ impl DataSource for CoreSource<'_> {
     fn links(&self, path: &str) -> model::NoteLinks {
         let Some(l) = self.note_error(self.vault.links(&to_core_path(path))) else { return Default::default() };
         let mut out = Vec::new();
-        let mut seen = BTreeSet::new();
+        let mut seen_ok: BTreeSet<(String, Option<String>)> = BTreeSet::new();
+        let mut seen_bad: BTreeSet<(u8, String, Option<String>)> = BTreeSet::new();
         for li in l.outgoing {
-            if let core::LinkStatus::Ok(t) = li.status {
-                if seen.insert(t.clone()) {
-                    if let Some(x) = self.link_of(&t) {
-                        out.push(x);
+            let anchor = li.heading.filter(|h| !h.trim().is_empty());
+            match li.status {
+                core::LinkStatus::Ok(t) => {
+                    if seen_ok.insert((t.as_str().to_string(), anchor.clone())) {
+                        if let Some(x) = self.link_of(&t, anchor) {
+                            out.push(x);
+                        }
+                    }
+                }
+                core::LinkStatus::Dead => {
+                    if seen_bad.insert((1, li.target.clone(), anchor.clone())) {
+                        let title = li.alias.filter(|a| !a.trim().is_empty()).unwrap_or_else(|| li.target.clone());
+                        out.push(model::Link {
+                            path: li.target,
+                            title,
+                            project: None,
+                            ntype: model::NoteType::Topic,
+                            status: None,
+                            modified: None,
+                            anchor,
+                            kind: model::LinkKind::Dead,
+                        });
+                    }
+                }
+                core::LinkStatus::Ambiguous(cands) => {
+                    if seen_bad.insert((2, li.target.clone(), anchor.clone())) {
+                        let title = match li.alias.filter(|a| !a.trim().is_empty()) {
+                            Some(a) => a,
+                            None => format!("{} ({})", li.target, cands.len()),
+                        };
+                        out.push(model::Link {
+                            path: li.target,
+                            title,
+                            project: None,
+                            ntype: model::NoteType::Topic,
+                            status: None,
+                            modified: None,
+                            anchor,
+                            kind: model::LinkKind::Ambiguous,
+                        });
                     }
                 }
             }
@@ -365,7 +449,7 @@ impl DataSource for CoreSource<'_> {
         let mut seen = BTreeSet::new();
         for li in l.incoming {
             if seen.insert(li.source.clone()) {
-                if let Some(x) = self.link_of(&li.source) {
+                if let Some(x) = self.link_of(&li.source, None) {
                     inc.push(x);
                 }
             }
@@ -408,6 +492,39 @@ impl DataSource for CoreSource<'_> {
 
     fn file_path(&self, path: &str) -> Option<std::path::PathBuf> {
         Some(self.vault.file_path(&to_core_path(path)))
+    }
+
+    fn findings_list(&self) -> Vec<model::FindingRow> {
+        self.ensure_findings();
+        self.cache.borrow().findings_list.clone().unwrap_or_default()
+    }
+
+    fn journal_entries(&self) -> Vec<model::JournalRow> {
+        let Some(list) = self.note_error(self.vault.journal(&core::JournalFilter::default())) else {
+            return Vec::new();
+        };
+        list.into_iter()
+            .map(|e| model::JournalRow {
+                date: e.date,
+                time: e.time,
+                project: e.project,
+                target: e.target,
+                text: e.text,
+                file: e.file.without_ext().to_string(),
+                line: e.line,
+            })
+            .collect()
+    }
+
+    fn resolve_note(&self, raw: &str) -> Option<(String, Option<String>)> {
+        self.vault
+            .resolve_address(raw)
+            .ok()
+            .map(|(p, sec)| (p.without_ext().to_string(), sec))
+    }
+
+    fn has_extended_views(&self) -> bool {
+        true
     }
 }
 

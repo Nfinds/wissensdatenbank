@@ -50,6 +50,45 @@ pub trait DataSource {
         None
     }
 
+    /// Alle Einzelbefunde des Vaults (für Ansicht `5 Findings`). Standardmäßig leer.
+    fn findings_list(&self) -> Vec<FindingRow> {
+        Vec::new()
+    }
+
+    /// Chronologische Journalzeilen über alle Projekte (für Ansicht `6 Journal`). Standardmäßig leer.
+    fn journal_entries(&self) -> Vec<JournalRow> {
+        Vec::new()
+    }
+
+    /// Löst eine rohe Notizadresse (optional mit `#Abschnitt`) auf `(Pfad ohne .md, Anker)` auf.
+    fn resolve_note(&self, raw: &str) -> Option<(String, Option<String>)> {
+        let trimmed = raw.trim();
+        let trimmed = trimmed.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")).unwrap_or(trimmed);
+        let left = trimmed.split('|').next().unwrap_or(trimmed).trim();
+        if left.is_empty() {
+            return None;
+        }
+        let (path_part, anchor) = match left.split_once('#') {
+            Some((p, a)) => (p.trim(), Some(a.trim().to_string()).filter(|s| !s.is_empty())),
+            None => (left, None),
+        };
+        let path = path_part
+            .strip_suffix(".md")
+            .or_else(|| path_part.strip_suffix(".MD"))
+            .unwrap_or(path_part)
+            .replace('\\', "/");
+        if path.is_empty() {
+            return None;
+        }
+        Some((path, anchor))
+    }
+
+    /// Zeigt die Quelle die erweiterten Reiter (`5 Findings`, `6 Journal`) dauerhaft in der Kopfzeile?
+    /// Standardmäßig `false`, damit Fixture-Schnappschüsse der Ansichten 1–4 unverändert bleiben.
+    fn has_extended_views(&self) -> bool {
+        false
+    }
+
     /// Zuletzt geänderte Notizen (Ausgangsliste der Suche).
     fn recent(&self, limit: usize) -> Vec<NoteInfo> {
         let mut all: Vec<NoteInfo> = Vec::new();

@@ -240,6 +240,8 @@ impl FixtureSource {
                 links_out: 0,
                 links_in: 0,
                 findings: Findings::default(),
+                flagged_stale: None,
+                flagged_reason: None,
             };
             let text = format!(
                 "---\ntype: source\nchecked_on: {}\n---\n# {t}\n\n## Aussagen der Quelle\n\nDie Quelle behandelt {} und nennt Grenzwerte, Preise und Ansprechpartner.\n",
@@ -276,6 +278,8 @@ impl FixtureSource {
                 links_out: 0,
                 links_in: 0,
                 findings: Findings::default(),
+                flagged_stale: None,
+                flagged_reason: None,
             };
             by_path.insert(opath, notes.len());
             idxs.push(notes.len());
@@ -318,6 +322,8 @@ impl FixtureSource {
                     links_out: 0,
                     links_in: 0,
                     findings: Findings::default(),
+                    flagged_stale: None,
+                    flagged_reason: None,
                 };
                 by_path.insert(path, notes.len());
                 idxs.push(notes.len());
@@ -670,7 +676,16 @@ impl FixtureSource {
 
     fn link_of(&self, i: usize) -> Link {
         let n = &self.notes[i].info;
-        Link { path: n.path.clone(), title: n.title.clone(), project: n.project.clone(), ntype: n.ntype, status: n.status, modified: n.modified }
+        Link {
+            path: n.path.clone(),
+            title: n.title.clone(),
+            project: n.project.clone(),
+            ntype: n.ntype,
+            status: n.status,
+            modified: n.modified,
+            anchor: None,
+            kind: LinkKind::Ok,
+        }
     }
 }
 

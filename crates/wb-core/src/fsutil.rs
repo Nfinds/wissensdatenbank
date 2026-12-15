@@ -4,20 +4,32 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+fn read_retry_perm(file: &Path) -> std::io::Result<Vec<u8>> {
+    for attempt in 0..5 {
+        match fs::read(file) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && attempt < 4 => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            r => return r,
+        }
+    }
+    fs::read(file)
+}
+
 /// Liest eine Datei, die ein anderes Programm gerade nicht atomar neu schreiben könnte (erst
 /// leeren, dann füllen). Passt der erste Inhalt (`accept_now`), gilt er sofort. Sonst wird alle
 /// 5 ms neu gelesen, bis zwei Lesevorgänge denselben nicht leeren Inhalt liefern (höchstens
 /// 500 ms). Leer gilt die Datei erst, wenn sie 300 ms lang nur leer war; sonst gewinnt der
 /// letzte nicht leere Stand.
 pub fn read_settled(file: &Path, accept_now: impl Fn(&[u8]) -> bool) -> std::io::Result<Vec<u8>> {
-    let mut bytes = fs::read(file)?;
+    let mut bytes = read_retry_perm(file)?;
     if accept_now(&bytes) {
         return Ok(bytes);
     }
     let mut last_full: Option<Vec<u8>> = (!bytes.is_empty()).then(|| bytes.clone());
     for i in 0..100 {
         std::thread::sleep(std::time::Duration::from_millis(5));
-        let again = fs::read(file)?;
+        let again = read_retry_perm(file)?;
         if !again.is_empty() {
             if again == bytes {
                 return Ok(again);

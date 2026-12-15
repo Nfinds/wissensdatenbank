@@ -27,6 +27,92 @@ fn geometry(body: Rect) -> Geometry {
     }
 }
 
+fn reader_banner(doc: &NoteDoc) -> Option<String> {
+    let date = doc.info.flagged_stale.as_deref()?.trim();
+    if date.is_empty() {
+        return None;
+    }
+    Some(match doc.info.flagged_reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(reason) => format!("[FLAGGED-STALE] {date}: {reason}"),
+        None => format!("[FLAGGED-STALE] {date}"),
+    })
+}
+
+fn fold_anchor(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.trim().chars() {
+        match c {
+            'ä' | 'Ä' => out.push('a'),
+            'ö' | 'Ö' => out.push('o'),
+            'ü' | 'Ü' => out.push('u'),
+            'ß' => out.push_str("ss"),
+            _ => out.extend(c.to_lowercase()),
+        }
+    }
+    out.trim_end_matches('#').trim().to_string()
+}
+
+fn slug_anchor(s: &str) -> String {
+    let f = fold_anchor(s);
+    let mut out = String::with_capacity(f.len());
+    let mut prev_space = true;
+    for c in f.chars() {
+        if c.is_alphanumeric() {
+            out.push(c);
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Findet die gerenderte Ausgabezeile für einen `#Überschrift`- oder `#L<Zeile>`-Anker.
+fn find_heading_line(r: &md::Rendered, doc: &NoteDoc, anchor: &str) -> Option<usize> {
+    let a = anchor.trim().trim_start_matches('#').trim();
+    if a.is_empty() {
+        return None;
+    }
+    if let Some(num_str) = a.strip_prefix(['L', 'l']).map(|rest| rest.split('-').next().unwrap_or(rest)) {
+        if let Ok(line_no) = num_str.parse::<usize>() {
+            if line_no > 0 && !r.src_to_out.is_empty() {
+                let idx = (line_no - 1).min(r.src_to_out.len() - 1);
+                return r.src_to_out.get(idx).copied();
+            }
+        }
+    }
+    let fa = fold_anchor(a);
+    let sa = slug_anchor(a);
+    if fa.is_empty() {
+        return None;
+    }
+    if let Some((line, _)) = r.heading_titles.iter().find(|(_, t)| fold_anchor(t) == fa) {
+        return Some(*line);
+    }
+    if !sa.is_empty() {
+        if let Some((line, _)) = r.heading_titles.iter().find(|(_, t)| slug_anchor(t) == sa) {
+            return Some(*line);
+        }
+    }
+    if let Some((line, _)) = r.heading_titles.iter().find(|(_, t)| fold_anchor(t).starts_with(&fa) || (!sa.is_empty() && slug_anchor(t).starts_with(&sa))) {
+        return Some(*line);
+    }
+    if let Some((line, _)) = r.heading_titles.iter().find(|(_, t)| fold_anchor(t).contains(&fa) || (!sa.is_empty() && slug_anchor(t).contains(&sa))) {
+        return Some(*line);
+    }
+    // Rückfall über `doc.sections` (z. B. wenn Überschrift anders formatiert war)
+    let sec = doc
+        .sections
+        .iter()
+        .find(|s| fold_anchor(&s.title) == fa)
+        .or_else(|| doc.sections.iter().find(|s| !sa.is_empty() && slug_anchor(&s.title) == sa))
+        .or_else(|| doc.sections.iter().find(|s| fold_anchor(&s.title).starts_with(&fa)))
+        .or_else(|| doc.sections.iter().find(|s| fold_anchor(&s.title).contains(&fa)))?;
+    let idx = (sec.line_start as usize).saturating_sub(1).min(r.src_to_out.len().saturating_sub(1));
+    r.src_to_out.get(idx).copied()
+}
+
 impl App<'_> {
     pub(crate) fn body_rect(&self) -> Rect {
         let a = self.area.get();
@@ -58,10 +144,29 @@ impl App<'_> {
             if l > 1 {
                 let g = geometry(self.body_rect());
                 if let Some((r, _)) = self.reader_render(g.text.width as usize) {
-                    if let Some(&at) = r.src_to_out.get(l as usize - 1) {
-                        self.rd.scroll = at.saturating_sub(1);
+                    if !r.src_to_out.is_empty() {
+                        let idx = (l as usize - 1).min(r.src_to_out.len() - 1);
+                        if let Some(&at) = r.src_to_out.get(idx) {
+                            self.rd.scroll = at.saturating_sub(1);
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    /// Öffnet eine Notiz und springt optional zu einem `#Überschrift`-Anker.
+    pub fn open_reader_anchor(&mut self, path: &str, anchor: Option<&str>) {
+        self.go(Loc::Reader { path: path.to_string(), scroll: 0 });
+        let Some(raw_anchor) = anchor.map(str::trim).filter(|a| !a.is_empty()) else {
+            return;
+        };
+        let g = geometry(self.body_rect());
+        if let Some((r, doc)) = self.reader_render(g.text.width as usize) {
+            if let Some(out_line) = find_heading_line(&r, &doc, raw_anchor) {
+                self.rd.scroll = out_line;
+            } else {
+                self.message = Some(format!("Section not found: #{raw_anchor}"));
             }
         }
     }
@@ -101,7 +206,6 @@ impl App<'_> {
     pub(crate) fn reader_key(&mut self, key: KeyEvent) {
         let body = self.body_rect();
         let g = geometry(body);
-        let page = (g.text.height as usize).saturating_sub(2).max(1);
         if self.rd.focus_links {
             let links = self.reader_link_list();
             let n = links.len();
@@ -111,8 +215,19 @@ impl App<'_> {
                 KeyCode::Tab | KeyCode::BackTab => self.rd.focus_links = false,
                 KeyCode::Enter => {
                     if let Some((_, l)) = links.get(self.rd.link_sel) {
-                        let p = l.path.clone();
-                        self.open_reader(&p);
+                        match l.kind {
+                            LinkKind::Ok => {
+                                let p = l.path.clone();
+                                let a = l.anchor.clone();
+                                self.open_reader_anchor(&p, a.as_deref());
+                            }
+                            LinkKind::Dead => {
+                                self.message = Some(format!("Dead link: {}", l.path));
+                            }
+                            LinkKind::Ambiguous => {
+                                self.message = Some(format!("Ambiguous link: {}", l.title));
+                            }
+                        }
                     }
                 }
                 KeyCode::Esc | KeyCode::Backspace => self.rd.focus_links = false,
@@ -120,8 +235,18 @@ impl App<'_> {
             }
             return;
         }
-        let total = self.reader_render(g.text.width as usize).map(|(r, _)| r.lines.len()).unwrap_or(0);
-        let max_scroll = total.saturating_sub(g.text.height as usize);
+        let rendered = self.reader_render(g.text.width as usize);
+        let banner_h = usize::from(
+            rendered
+                .as_ref()
+                .and_then(|(_, d)| reader_banner(d))
+                .is_some()
+                && g.text.height >= 2,
+        );
+        let text_h = (g.text.height as usize).saturating_sub(banner_h);
+        let page = text_h.saturating_sub(2).max(1);
+        let total = rendered.as_ref().map(|(r, _)| r.lines.len()).unwrap_or(0);
+        let max_scroll = total.saturating_sub(text_h);
         let sc = self.rd.scroll;
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => self.rd.scroll = (sc + 1).min(max_scroll),
@@ -163,17 +288,32 @@ impl App<'_> {
             put(buf, body.x + 2, body.y + 1, "Note not found.", 15, theme.dim());
             return;
         };
-        let h = geo.text.height as usize;
+        let mut text_rect = geo.text;
+        if let Some(banner) = reader_banner(&doc) {
+            if text_rect.height >= 2 {
+                put(
+                    buf,
+                    text_rect.x,
+                    text_rect.y,
+                    &truncate(&banner, text_rect.width as usize, g.ellipsis),
+                    text_rect.width as usize,
+                    theme.finding(0),
+                );
+                text_rect.y += 1;
+                text_rect.height -= 1;
+            }
+        }
+        let h = text_rect.height as usize;
         let max_scroll = r.lines.len().saturating_sub(h);
         let sc = self.rd.scroll.min(max_scroll);
         for (i, l) in r.lines.iter().skip(sc).take(h).enumerate() {
-            put_spans(buf, geo.text.x, geo.text.y + i as u16, l, geo.text.width as usize);
+            put_spans(buf, text_rect.x, text_rect.y + i as u16, l, text_rect.width as usize);
         }
         // Rollposition rechts außen im Textfeld
         if r.lines.len() > h && h > 2 {
             let frac = sc as f64 / max_scroll.max(1) as f64;
-            let y = geo.text.y + (frac * (h - 1) as f64).round() as u16;
-            put(buf, geo.text.x + geo.text.width, y, &g.eighths[3].to_string(), 1, theme.dim());
+            let y = text_rect.y + (frac * (h - 1) as f64).round() as u16;
+            put(buf, text_rect.x + text_rect.width, y, &g.eighths[3].to_string(), 1, theme.dim());
         }
 
         let Some(side) = geo.side else {
@@ -230,16 +370,43 @@ impl App<'_> {
             if sel {
                 crate::text::fill(buf, Rect::new(side.x, yy, side.width, 1), theme.selected());
             }
-            let arrow = if *out { "→" } else { "←" };
-            let label = match (&l.project, l.ntype) {
-                (_, NoteType::Source) => format!("S {}", l.title),
-                (Some(p), _) if Some(p) != self.doc(self.rd.path.as_deref().unwrap_or("")).and_then(|d| d.info.project.clone()).as_ref() => format!("{p} {} {}", g.arrow, l.title),
-                _ => l.title.clone(),
+            let arrow = match l.kind {
+                LinkKind::Dead => "×",
+                LinkKind::Ambiguous => "?",
+                LinkKind::Ok => if *out { "→" } else { "←" },
             };
+            let mut label = match l.kind {
+                LinkKind::Dead => format!("{} [dead]", l.title),
+                LinkKind::Ambiguous => format!("{} [ambiguous]", l.title),
+                LinkKind::Ok => match (&l.project, l.ntype) {
+                    (_, NoteType::Source) => format!("S {}", l.title),
+                    (Some(p), _) if Some(p) != self.doc(self.rd.path.as_deref().unwrap_or("")).and_then(|d| d.info.project.clone()).as_ref() => format!("{p} {} {}", g.arrow, l.title),
+                    _ => l.title.clone(),
+                },
+            };
+            if let Some(ref a) = l.anchor {
+                if !a.is_empty() && l.kind == LinkKind::Ok {
+                    label.push_str(&format!(" #{a}"));
+                }
+            }
             let num = if *out { format!("{:>2}", i + 1) } else { "  ".to_string() };
+            let link_style = if sel {
+                theme.title()
+            } else {
+                match l.kind {
+                    LinkKind::Ok => theme.link(),
+                    LinkKind::Dead => theme.finding(2),
+                    LinkKind::Ambiguous => theme.finding(0),
+                }
+            };
+            let arrow_style = match l.kind {
+                LinkKind::Ok => theme.dim(),
+                LinkKind::Dead => theme.finding(2),
+                LinkKind::Ambiguous => theme.finding(0),
+            };
             put(buf, side.x + 1, yy, &num, 2, theme.dim());
-            put(buf, side.x + 4, yy, arrow, 1, theme.dim());
-            put(buf, side.x + 6, yy, &truncate(&label, side.width as usize - 7, g.ellipsis), side.width as usize - 7, if sel { theme.title() } else { theme.link() });
+            put(buf, side.x + 4, yy, arrow, 1, arrow_style);
+            put(buf, side.x + 6, yy, &truncate(&label, side.width as usize - 7, g.ellipsis), side.width as usize - 7, link_style);
         }
         if links.is_empty() && room > 0 {
             put(buf, side.x + 1, y, "none", 4, theme.dim());
@@ -272,8 +439,31 @@ impl App<'_> {
             if sel {
                 crate::text::fill(buf, Rect::new(r.x, y, r.width, 1), theme.selected());
             }
-            let t = format!("{} {}", if *out { "→" } else { "←" }, l.title);
-            put(buf, r.x + 1, y, &truncate(&t, r.width as usize - 2, g.ellipsis), r.width as usize - 2, if sel { theme.title() } else { theme.link() });
+            let arrow = match l.kind {
+                LinkKind::Dead => "×",
+                LinkKind::Ambiguous => "?",
+                LinkKind::Ok => if *out { "→" } else { "←" },
+            };
+            let mut t = match l.kind {
+                LinkKind::Dead => format!("{arrow} {} [dead]", l.title),
+                LinkKind::Ambiguous => format!("{arrow} {} [ambiguous]", l.title),
+                LinkKind::Ok => format!("{arrow} {}", l.title),
+            };
+            if let Some(ref a) = l.anchor {
+                if !a.is_empty() && l.kind == LinkKind::Ok {
+                    t.push_str(&format!(" #{a}"));
+                }
+            }
+            let st = if sel {
+                theme.title()
+            } else {
+                match l.kind {
+                    LinkKind::Ok => theme.link(),
+                    LinkKind::Dead => theme.finding(2),
+                    LinkKind::Ambiguous => theme.finding(0),
+                }
+            };
+            put(buf, r.x + 1, y, &truncate(&t, r.width as usize - 2, g.ellipsis), r.width as usize - 2, st);
         }
     }
 }
