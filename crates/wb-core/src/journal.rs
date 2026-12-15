@@ -16,15 +16,28 @@ fn is_time(s: &str) -> bool {
     b.len() == 5 && b[2] == b':' && b[0].is_ascii_digit() && b[1].is_ascii_digit() && b[3].is_ascii_digit() && b[4].is_ascii_digit()
 }
 
+/// Liest das Datum `JJJJ-MM-TT` am Anfang einer Journalzeile (`- JJJJ-MM-TT …` oder `* JJJJ-MM-TT …`).
+pub fn line_date(line: &str) -> Option<&str> {
+    let t = line.trim_end_matches('\r').trim_start();
+    let rest = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "))?;
+    let rest = rest.trim_start();
+    if rest.len() >= 10 && rest.is_char_boundary(10) && is_date(&rest[..10]) {
+        Some(&rest[..10])
+    } else {
+        None
+    }
+}
+
 /// Eine Zeile lesen; `None`, wenn sie kein Journaleintrag ist.
 pub fn parse_line(file: &NotePath, line_no: u32, line: &str) -> Option<JournalEntry> {
     let t = line.trim_end_matches('\r').trim_start();
     let rest = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "))?;
     let rest = rest.trim_start();
-    if rest.len() < 10 || !rest.is_char_boundary(10) || !is_date(&rest[..10]) {
+    let date = if rest.len() >= 10 && rest.is_char_boundary(10) && is_date(&rest[..10]) {
+        rest[..10].to_string()
+    } else {
         return None;
-    }
-    let date = rest[..10].to_string();
+    };
     let mut r = rest[10..].trim_start_matches(['T', ' ']);
     let mut time = None;
     if r.len() >= 5 && r.is_char_boundary(5) && is_time(&r[..5]) {

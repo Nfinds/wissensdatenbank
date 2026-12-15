@@ -123,7 +123,7 @@ mod core_tests {
         write(&f.vault, "Projects/Demo Beta/Doppelt.md", "topic", "# Doppelt\n\nB.\n");
         let v = open(&f);
         let src = CoreSource::with_today(&v, today());
-        let all = v.check(&CheckOptions { prefix: None, today: Some("2026-11-10".into()), stale_days: Some(60) }).unwrap();
+        let all = v.check(&CheckOptions { prefix: None, today: Some("2026-11-10".into()), stale_days: Some(60), ..Default::default() }).unwrap();
         let warn_or_worse = |p: &str| {
             all.iter().filter(|x| x.path.as_str().starts_with(&format!("Projects/{p}/")) && x.severity != wb_core::Severity::Info).count() as u32
         };

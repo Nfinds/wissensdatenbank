@@ -12,10 +12,11 @@ whole-file reads over the vault (exception: read *one* note file right before ed
 ### Look up first (every task except small talk; max. 5 read commands)
 
 1. `wb context --cwd <working folder>` or `wb context <Project>`; then at most 3 matching topic
-   notes with `wb read "<address>"`.
-2. Targeted: `wb search <2–4 terms> [-p <Project>] --prefix Projects/ [-k open|state|decisions|lessons|evidence|sources|paths]`,
-   then at most 3 hits with `wb read "<address>"`. `wb search` hides `superseded` notes by default
-   (`--all` for history) and tags aging hits (`(30d)` / `[ALT:60d]`).
+   notes with `wb read "<address>"` (supports batch reading multiple addresses under one `--budget`).
+2. Targeted: `wb search <2–4 terms> [-p <Project>] --prefix Projects/ [-k open|state|decisions|lessons|evidence|sources|paths]`
+   (supports `"phrases"`, `-negation`, `tag:`, `since:`/`until:`), then at most 3 hits with `wb read "<address>"`.
+   `wb search` hides `superseded` notes/projects by default (`--all` for history) and flags `[FLAGGED-STALE]` / aging hits.
+   Also use `wb links`, `wb related`, `wb recent --since 7d`, and `wb handoff` (or connect natively via `wb mcp`).
 3. **Trust & Mark-Only rule:** Notes are hints, not proof — verify against current files/logs before
    acting. If you hit a demonstrably wrong old fact mid-task, do **not** rewrite the note inline;
    run `wb flag "<note>" --stale --reason "<why>"` (or `--superseded`) and continue.

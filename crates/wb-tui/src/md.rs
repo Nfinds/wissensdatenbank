@@ -57,6 +57,8 @@ pub struct Rendered {
     pub lines: Vec<Spans>,
     /// Zeilenindex jeder Überschrift (Reihenfolge wie im Text).
     pub headings: Vec<usize>,
+    /// (Zeilenindex, bereinigter Titel) jeder Überschrift für `#Anker`-Sprünge.
+    pub heading_titles: Vec<(usize, String)>,
     /// Quellzeile (0-basiert, mit Frontmatter) → erste gesetzte Zeile.
     pub src_to_out: Vec<usize>,
 }
@@ -67,6 +69,7 @@ pub fn render(text: &str, w: usize, theme: &Theme, link_no: &dyn Fn(&str) -> Opt
     let w = w.max(8);
     let mut lines: Vec<Spans> = Vec::new();
     let mut headings = Vec::new();
+    let mut heading_titles = Vec::new();
     let mut in_code = false;
     let mut raw = text.lines().map(|l| l.trim_end_matches('\r')).peekable();
     let mut src_to_out: Vec<usize> = Vec::new();
@@ -115,8 +118,10 @@ pub fn render(text: &str, w: usize, theme: &Theme, link_no: &dyn Fn(&str) -> Opt
                 2 => theme.accent().add_modifier(Modifier::BOLD),
                 _ => theme.title(),
             };
-            let spans = vec![(strip_inline(title), style)];
+            let clean = strip_inline(title);
+            let spans = vec![(clean.clone(), style)];
             headings.push(lines.len());
+            heading_titles.push((lines.len(), clean));
             lines.extend(wrap(&spans, w, 0, 0));
             continue;
         }
@@ -158,7 +163,7 @@ pub fn render(text: &str, w: usize, theme: &Theme, link_no: &dyn Fn(&str) -> Opt
     while lines.last().map(|l| l.is_empty()).unwrap_or(false) {
         lines.pop();
     }
-    Rendered { lines, headings, src_to_out }
+    Rendered { lines, headings, heading_titles, src_to_out }
 }
 
 fn heading(s: &str) -> Option<(usize, &str)> {

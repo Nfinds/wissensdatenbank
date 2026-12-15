@@ -320,6 +320,10 @@ pub struct NoteInfo {
     pub links_out: u32,
     pub links_in: u32,
     pub findings: Findings,
+    /// Stale-Markierung (`flagged_stale`), falls gesetzt.
+    pub flagged_stale: Option<String>,
+    /// Grund der Stale-Markierung (`flagged_reason`), falls gesetzt.
+    pub flagged_reason: Option<String>,
 }
 
 impl NoteInfo {
@@ -367,6 +371,15 @@ pub struct SearchHit {
     pub marks: Vec<(usize, usize)>,
 }
 
+/// Auflösungszustand eines ausgehenden Links.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LinkKind {
+    #[default]
+    Ok,
+    Dead,
+    Ambiguous,
+}
+
 #[derive(Clone, Debug)]
 pub struct Link {
     pub path: String,
@@ -375,12 +388,74 @@ pub struct Link {
     pub ntype: NoteType,
     pub status: Option<Status>,
     pub modified: Option<Date>,
+    /// Optionaler `#Abschnitt`-Anker des Links.
+    pub anchor: Option<String>,
+    /// Auflösungsstatus (aufgelöst, tot oder mehrdeutig).
+    pub kind: LinkKind,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct NoteLinks {
     pub out: Vec<Link>,
     pub inc: Vec<Link>,
+}
+
+/// Schweregrad eines einzelnen Befunds (geordnet: Error < Warning < Info).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FindingSeverity {
+    Error,
+    Warning,
+    Info,
+}
+
+impl FindingSeverity {
+    pub fn label(self) -> &'static str {
+        match self {
+            FindingSeverity::Error => "error",
+            FindingSeverity::Warning => "warn",
+            FindingSeverity::Info => "info",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            FindingSeverity::Error => "ERR",
+            FindingSeverity::Warning => "WRN",
+            FindingSeverity::Info => "INF",
+        }
+    }
+}
+
+/// Einzelner Prüfungsbefund für die Findings-Ansicht (`5 Findings`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FindingRow {
+    /// Vault-Adresse ohne `.md`.
+    pub path: String,
+    pub project: Option<String>,
+    /// 1-basierte Zeilennummer (0 bei dateiübergreifenden Befunden).
+    pub line: u32,
+    /// Regelcode (z. B. `link-dead`, `flagged-stale`, `stale`).
+    pub code: String,
+    pub severity: FindingSeverity,
+    pub message: String,
+    pub hint: String,
+}
+
+/// Einzelne Journalzeile für die Journal-Ansicht (`6 Journal`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JournalRow {
+    /// Datum `JJJJ-MM-TT`.
+    pub date: String,
+    /// Optionale Uhrzeit `HH:MM`.
+    pub time: Option<String>,
+    pub project: Option<String>,
+    /// Referenzierte Notiz (roh oder aufgelöst, ohne `.md`), falls vorhanden.
+    pub target: Option<String>,
+    pub text: String,
+    /// Quelldatei des Journaleintrags (ohne `.md`).
+    pub file: String,
+    /// 1-basierte Zeile in der Journaldatei.
+    pub line: u32,
 }
 
 #[derive(Clone, Debug)]

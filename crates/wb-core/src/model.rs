@@ -50,8 +50,16 @@ impl NotePath {
     pub fn key(&self) -> String {
         path_key(self.without_ext())
     }
+    /// Nur die oberste Projektübersicht `Projects/<Projekt>/00 Overview.md` (exakt 3 Pfadsegmente).
     pub fn is_overview(&self) -> bool {
-        self.stem().eq_ignore_ascii_case("00 Overview")
+        let mut parts = self.0.split('/');
+        let Some(first) = parts.next() else { return false };
+        let Some(proj) = parts.next() else { return false };
+        let Some(file) = parts.next() else { return false };
+        if parts.next().is_some() || first != "Projects" || proj.is_empty() {
+            return false;
+        }
+        strip_md(file).eq_ignore_ascii_case("00 Overview")
     }
 }
 
@@ -226,6 +234,20 @@ impl SectionKind {
     pub fn parse(s: &str) -> Option<SectionKind> {
         SectionKind::ALL.iter().copied().find(|k| k.as_str().eq_ignore_ascii_case(s.trim()))
     }
+    /// Bitmaske passend zu `wb-tui` (`S=1, O=2, D=4, L=8, E=16, R=32, Paths=64, Topics=128, Other=0`).
+    pub fn bit(self) -> u8 {
+        match self {
+            SectionKind::State => 1,
+            SectionKind::Open => 2,
+            SectionKind::Decisions => 4,
+            SectionKind::Lessons => 8,
+            SectionKind::Evidence => 16,
+            SectionKind::Sources => 32,
+            SectionKind::Paths => 64,
+            SectionKind::Topics => 128,
+            SectionKind::Other => 0,
+        }
+    }
 }
 
 impl fmt::Display for SectionKind {
@@ -255,9 +277,36 @@ pub struct Section {
     pub tokens: u32,
     /// Geschätzte Token für `line_start..=own_end`.
     pub own_tokens: u32,
+    /// Index (`Section::index`) des übergeordneten Abschnitts in derselben Notiz, falls vorhanden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<u32>,
+    /// Hierarchiepfad der Überschriften, z. B. `H1 > H2 > H3` (leer für den Vorspann).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub breadcrumb: String,
 }
 
-/// Wikilink `[[Ziel#Überschrift|Alias]]`, Fundstelle mit Byte-Bereich im Text.
+/// Syntax eines erkannten Links (`wiki` für `[[…]]`, `markdown` für `[Label](ziel.md)`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkSyntax {
+    #[default]
+    Wiki,
+    Markdown,
+}
+
+impl LinkSyntax {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LinkSyntax::Wiki => "wiki",
+            LinkSyntax::Markdown => "markdown",
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        if s.eq_ignore_ascii_case("markdown") { LinkSyntax::Markdown } else { LinkSyntax::Wiki }
+    }
+}
+
+/// Wikilink `[[Ziel#Überschrift|Alias]]` oder lokaler Markdown-Link `[Label](ziel.md#H)`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WikiLink {
     /// Ziel wie geschrieben (ohne `#…` und `|…`, getrimmt).
@@ -273,6 +322,9 @@ pub struct WikiLink {
     /// Byte-Bereich des ganzen Links (`[[` bis `]]`, bei Embed ab `!`) im übergebenen Text.
     pub start: usize,
     pub end: usize,
+    /// Linksyntax (`wiki` oder `markdown`).
+    #[serde(default)]
+    pub syntax: LinkSyntax,
 }
 
 /// Auflösung eines Linkziels gegen den Bestand.
@@ -301,6 +353,27 @@ pub struct NoteLinks {
     pub incoming: Vec<LinkInfo>,
 }
 
+/// Fehlerhafter oder mehrdeutiger ausgehender Link einer Notiz (`dead`, `ambiguous` oder
+/// fehlender `#heading`-Anker bei `status = 'ok', heading_ok = 0`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeadLinkInfo {
+    pub source: NotePath,
+    pub line: u32,
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    pub status: LinkStatus,
+    pub heading_ok: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub breadcrumb: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub context: String,
+    #[serde(default)]
+    pub syntax: LinkSyntax,
+}
+
 /// Metadaten einer Notiz (aus dem Index, billig für Listen).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NoteMeta {
@@ -326,6 +399,36 @@ pub struct NoteMeta {
     pub links_in: u32,
     /// Frontmatter-Probleme (leer = in Ordnung).
     pub frontmatter_problems: Vec<String>,
+    /// Datum/Markierung aus `flagged_stale` (oder Fallback aus `state: flagged-stale (…)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flagged_stale: Option<String>,
+    /// Grund aus `flagged_reason` (oder Fallback aus `state: flagged-stale (…): …`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flagged_reason: Option<String>,
+    /// Nachfolgenotiz (`superseded_by`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    /// Flüchtigkeit (`volatility`, z. B. `high`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volatility: Option<String>,
+    /// Ablaufdatum (`expires_on`, `JJJJ-MM-TT`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_on: Option<String>,
+    /// Angeheftet (`pinned: true`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// Normalisierte Schlagwörter (`tags`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Quellen-URL (`source_url`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    /// Veröffentlichungsdatum (`published_on`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_on: Option<String>,
+    /// Status der zugehörigen Projektübersicht (`Projects/<P>/00 Overview.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<NoteStatus>,
 }
 
 impl NoteMeta {
@@ -433,6 +536,43 @@ pub struct ProjectInfo {
     pub paths_inferred: bool,
 }
 
+/// Sortierordnung für [`SearchQuery`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchSort {
+    /// Nach Relevanzwert absteigend (Standard).
+    #[default]
+    Score,
+    /// Nach Änderungszeit (`mtime`) absteigend.
+    Updated,
+    /// Nach Prüfdatum (`checked_on`, Fallback Änderungsdatum) absteigend.
+    Checked,
+}
+
+impl SearchSort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SearchSort::Score => "score",
+            SearchSort::Updated => "updated",
+            SearchSort::Checked => "checked",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "score" => Some(SearchSort::Score),
+            "updated" => Some(SearchSort::Updated),
+            "checked" => Some(SearchSort::Checked),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for SearchSort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Suchanfrage.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchQuery {
@@ -446,6 +586,18 @@ pub struct SearchQuery {
     /// Auch überholte Notizen (`status: superseded`) in Treffern einschließen (Standard: nein).
     #[serde(default)]
     pub include_superseded: bool,
+    /// Nur Notizen mit allen genannten Schlagwörtern (kleingeschrieben, ohne `#`).
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Nur Notizen mit Datum ≥ `since` (`JJJJ-MM-TT`, einschließlich).
+    #[serde(default)]
+    pub since: Option<String>,
+    /// Nur Notizen mit Datum ≤ `until` (`JJJJ-MM-TT`, einschließlich).
+    #[serde(default)]
+    pub until: Option<String>,
+    /// Sortierung (`score`, `updated`, `checked`).
+    #[serde(default)]
+    pub sort: SearchSort,
     /// Treffer überspringen (Blättern).
     pub offset: usize,
     /// Höchstzahl Treffer; das Budget kürzt in der CLI zusätzlich.
@@ -464,6 +616,10 @@ impl Default for SearchQuery {
             prefix: None,
             status: None,
             include_superseded: false,
+            tags: Vec::new(),
+            since: None,
+            until: None,
+            sort: SearchSort::Score,
             offset: 0,
             limit: 10,
             per_note: 2,
@@ -520,6 +676,21 @@ pub struct SearchHit {
     pub highlights: Vec<(usize, usize)>,
     /// Weitere passende Abschnitte derselben Notiz, die wegen `per_note` nicht gelistet sind.
     pub more_in_note: u32,
+    /// Überschriftenpfad (`H1 > H2 > H3`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub breadcrumb: String,
+    /// Stale-Markierung der Notiz (`flagged_stale`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flagged_stale: Option<String>,
+    /// Stale-Grund der Notiz (`flagged_reason`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flagged_reason: Option<String>,
+    /// Nachfolgenotiz (`superseded_by`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    /// Status der Projektübersicht (`active`, `paused`, `done`, `superseded`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<NoteStatus>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -563,6 +734,24 @@ pub enum Severity {
     Info,
 }
 
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warn",
+            Severity::Info => "info",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "error" | "err" => Some(Severity::Error),
+            "warn" | "warning" => Some(Severity::Warning),
+            "info" => Some(Severity::Info),
+            _ => None,
+        }
+    }
+}
+
 /// Befund einer Prüfregel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
@@ -584,6 +773,18 @@ pub struct CheckOptions {
     pub today: Option<String>,
     /// Tage, ab denen `checked_on` als veraltet gilt (Standard 60).
     pub stale_days: Option<u32>,
+    /// Nur Befunde dieser Regelcodes (leer = alle; Groß/Klein egal).
+    #[serde(default)]
+    pub rules: Vec<String>,
+    /// Mindestschweregrad (`Error` = nur Fehler, `Warning` = Fehler + Warnungen, `Info` = alle).
+    #[serde(default)]
+    pub min_severity: Option<Severity>,
+    /// Tiefe Zusatzregeln aktivieren (`section-empty`, `line-long`, `journal-link-dead`, `overview-policy`).
+    #[serde(default)]
+    pub deep: bool,
+    /// Dublettenprüfung aktivieren (`near-duplicate`: 64-Bit-SimHash + Titel-Jaccard >= 0,55 im Projekt).
+    #[serde(default)]
+    pub duplicates: bool,
 }
 
 /// Journalzeile (`Journal/*.md` oder altes `System/Wiki Log.md`).
@@ -608,6 +809,163 @@ pub struct JournalFilter {
     pub until: Option<String>,
     /// Neueste zuerst, höchstens so viele (0 = alle).
     pub limit: usize,
+}
+
+/// Art eines Eintrags in der Zeitleiste ([`crate::Vault::recent_activity`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecentItemKind {
+    Journal,
+    Note,
+}
+
+impl RecentItemKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RecentItemKind::Journal => "journal",
+            RecentItemKind::Note => "note",
+        }
+    }
+}
+
+impl fmt::Display for RecentItemKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Filter für [`crate::Vault::recent_activity`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RecentFilter {
+    /// Nur Einträge ab Datum `JJJJ-MM-TT` (einschließlich).
+    pub since: Option<String>,
+    /// Nur Einträge bis Datum `JJJJ-MM-TT` (einschließlich).
+    pub until: Option<String>,
+    /// Projektname oder eindeutiger Präfix.
+    pub project: Option<String>,
+    /// Nur Journaleinträge (`--journal-only`).
+    pub journal_only: bool,
+    /// Nur Notizen (`--notes-only`).
+    pub notes_only: bool,
+    /// Textfilter (gefaltet, alle Wörter müssen vorkommen).
+    pub query: Option<String>,
+    /// Übersprungene Einträge (Blättern).
+    pub offset: usize,
+    /// Höchstzahl zurückgegebener Einträge (`0` = alle).
+    pub limit: usize,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+/// Ein Eintrag der zeitlichen Übersicht ([`crate::Vault::recent_activity`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentItem {
+    pub kind: RecentItemKind,
+    /// Datum `JJJJ-MM-TT` (Journal: Eintragsdatum; Notiz: `checked_on`, Fallback Änderungsdatum).
+    pub date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    pub path: NotePath,
+    /// Direkt mit `wb read` lesbare Adresse (`Journal/JJJJ-MM#JJJJ-MM-TT` bzw. `path.without_ext()`).
+    pub address: String,
+    pub line: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_type: Option<NoteType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<NoteStatus>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub tokens: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flagged_stale: Option<String>,
+    pub text: String,
+}
+
+/// Ergebnis von [`crate::Vault::recent_activity`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentResult {
+    pub total: usize,
+    pub offset: usize,
+    pub items: Vec<RecentItem>,
+}
+
+/// Sortierordnung für [`ListFilter`] (`wb list` / `wb ls`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NoteSort {
+    #[default]
+    Path,
+    Updated,
+    Checked,
+    Tokens,
+}
+
+impl NoteSort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NoteSort::Path => "path",
+            NoteSort::Updated => "updated",
+            NoteSort::Checked => "checked",
+            NoteSort::Tokens => "tokens",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "path" => Some(NoteSort::Path),
+            "updated" => Some(NoteSort::Updated),
+            "checked" => Some(NoteSort::Checked),
+            "tokens" => Some(NoteSort::Tokens),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for NoteSort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Filter für [`crate::Vault::list_notes`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ListFilter {
+    pub project: Option<String>,
+    pub note_type: Option<NoteType>,
+    pub status: Option<NoteStatus>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Nur veraltete / abgelaufene Notizen (wie `wb check`: `stale` oder `expired`).
+    #[serde(default)]
+    pub stale: bool,
+    /// Nur als veraltet markierte Notizen (`flagged_stale`).
+    #[serde(default)]
+    pub flagged: bool,
+    /// Bezugsdatum `JJJJ-MM-TT` für `stale` (`None` → `local_today()`).
+    #[serde(default)]
+    pub today: Option<String>,
+    /// Tage, ab denen `checked_on` als veraltet gilt (Standard 60).
+    #[serde(default)]
+    pub stale_days: Option<u32>,
+    #[serde(default)]
+    pub sort: NoteSort,
+    #[serde(default)]
+    pub offset: usize,
+    /// Höchstzahl zurückgegebener Notizen (`0` = alle).
+    #[serde(default)]
+    pub limit: usize,
+}
+
+/// Ergebnis von [`crate::Vault::list_notes`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ListResult {
+    pub total: usize,
+    pub offset: usize,
+    pub notes: Vec<NoteMeta>,
 }
 
 /// Wofür `context` den Einstieg sucht.
@@ -641,6 +999,12 @@ pub struct TopicLine {
     pub date: Option<String>,
     pub tokens: u32,
     pub kinds: Vec<SectionKind>,
+    /// Stale-Markierung der Themennotiz (`flagged_stale`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flagged_stale: Option<String>,
+    /// Stale-Grund der Themennotiz (`flagged_reason`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flagged_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -683,6 +1047,36 @@ pub struct NewNote {
     /// topic: die Übersicht nicht anfassen, nur den Link nennen.
     #[serde(default)]
     pub no_link: bool,
+    /// Optionaler Notizinhalt statt leerer Standard-Abschnitte (`--body` / `--stdin`).
+    #[serde(default)]
+    pub body: Option<String>,
+    /// Flüchtigkeit (`low` | `normal` | `high`).
+    #[serde(default)]
+    pub volatility: Option<String>,
+    /// Ablaufdatum `JJJJ-MM-TT`.
+    #[serde(default)]
+    pub expires_on: Option<String>,
+    /// Schlagwörter (`--tag`, mehrfach).
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Aliase (`--aliases`, mehrfach).
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Unterordner innerhalb `Projects/<Projekt>/` bzw. `Sources/Web/` (`--folder`).
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Fehlt in `00 Overview.md` ein Abschnitt „Themen“, diesen automatisch anhängen.
+    #[serde(default)]
+    pub create_topics_section: bool,
+    /// Bei wahrscheinlicher Dublette im selben Projekt mit Exit 2 abbrechen statt nur zu warnen.
+    #[serde(default)]
+    pub strict_dedup: bool,
+    /// Pre-Write-Geheimnis-Gate bewusst umgehen.
+    #[serde(default)]
+    pub allow_secret_suspect: bool,
+    /// Keinen automatischen Git-Commit ausführen.
+    #[serde(default)]
+    pub no_git: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -699,6 +1093,12 @@ pub struct NewNoteReport {
     /// `None`: nicht verlinkt, `entry` ist von Hand einzutragen.
     #[serde(default)]
     pub linked_line: Option<u32>,
+    /// Mögliche Dubletten im selben Projekt (nur für `stderr`-Hinweis, nie in Text-stdout).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub near_duplicates: Vec<String>,
+    /// Warnung eines fehlgeschlagenen Git-Commits (nur `stderr`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_warning: Option<String>,
 }
 
 /// Auftrag für [`crate::Vault::append_journal`].
@@ -707,10 +1107,22 @@ pub struct NewJournalEntry {
     pub text: String,
     /// Notizadresse; wird aufgelöst und als `[[Pfad]]` geschrieben.
     pub note: Option<String>,
+    /// Weitere Notizadressen (`-n` mehrfach; zusätzlich zu `note`).
+    #[serde(default)]
+    pub notes: Vec<String>,
     /// Standard: heute (Ortszeit).
     pub date: Option<String>,
     /// `HH:MM`, optional (Vertrag §13.3).
     pub time: Option<String>,
+    /// Optionaler Agentenname (`--agent <name>`, opt-in).
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// Pre-Write-Geheimnis-Gate bewusst umgehen.
+    #[serde(default)]
+    pub allow_secret_suspect: bool,
+    /// Keinen automatischen Git-Commit ausführen.
+    #[serde(default)]
+    pub no_git: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -721,6 +1133,29 @@ pub struct JournalWrite {
     pub line: u32,
     /// Die geschriebene Zeile ohne Zeilenumbruch.
     pub text: String,
+    /// Warnung eines fehlgeschlagenen Git-Commits (nur `stderr`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_warning: Option<String>,
+}
+
+/// Auftrag für [`crate::Vault::move_note_with`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct MoveNote {
+    pub from: String,
+    pub to: String,
+    /// Nur Vorschau mit Unified-Diffs, nichts ändern.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Keinen automatischen Git-Commit ausführen.
+    #[serde(default)]
+    pub no_git: bool,
+}
+
+/// Unified-Diff einer einzelnen Datei (für `--dry-run`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileDiff {
+    pub path: NotePath,
+    pub diff: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -731,6 +1166,12 @@ pub struct MoveReport {
     pub links: u32,
     /// Geänderte Notizen (neuer Pfad) mit Zahl der umgeschriebenen Links, nach Pfad.
     pub changed: Vec<(NotePath, u32)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diffs: Vec<FileDiff>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_warning: Option<String>,
 }
 
 /// Auftrag für [`crate::Vault::flag_note`]: schnelle Markierung einer Notiz (`--stale`, `--superseded`, `--clear`).
@@ -738,7 +1179,7 @@ pub struct MoveReport {
 pub struct FlagNote {
     /// Notizadresse (voller Pfad oder voller Dateiname).
     pub note: String,
-    /// Markiert die Notiz als möglicherweise veraltet (`flagged_stale` + `state`).
+    /// Markiert die Notiz als möglicherweise veraltet (`flagged_stale`, ohne `state` zu überschreiben).
     pub stale: bool,
     /// Setzt `status: superseded` (und entfernt `flagged_stale`).
     pub superseded: bool,
@@ -746,12 +1187,139 @@ pub struct FlagNote {
     pub clear: bool,
     /// Optionaler Grund.
     pub reason: Option<String>,
+    /// Optionale Nachfolgenotiz (`superseded_by` bei `--superseded`).
+    #[serde(default)]
+    pub replaced_by: Option<String>,
     /// Datum (Standard: heute).
     pub date: Option<String>,
+    /// Pre-Write-Geheimnis-Gate bewusst umgehen.
+    #[serde(default)]
+    pub allow_secret_suspect: bool,
+    /// Keinen automatischen Git-Commit ausführen.
+    #[serde(default)]
+    pub no_git: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlagReport {
     pub path: NotePath,
     pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_warning: Option<String>,
+}
+
+/// Änderungsmodus für [`crate::Vault::patch_note`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "kebab-case")]
+pub enum PatchMode {
+    Replace { text: String },
+    Append { text: String },
+    Prepend { text: String },
+    StrReplace { old: String, new: String },
+}
+
+/// Auftrag für [`crate::Vault::patch_note`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PatchNote {
+    /// Genaue Notizadresse, optional mit `#Abschnitt`.
+    pub target: String,
+    pub mode: PatchMode,
+    /// Erwarteter BLAKE3-Hex-Hash (voll oder Präfix ≥ 8 Zeichen) vor dem Schreiben.
+    #[serde(default)]
+    pub expect_hash: Option<String>,
+    /// `checked_on` auf `date` (Standard: heute) aktualisieren.
+    #[serde(default)]
+    pub touch: bool,
+    /// Datum für `--touch` (Standard: heute).
+    #[serde(default)]
+    pub date: Option<String>,
+    /// Nur Unified-Diff erzeugen, nichts auf Platte oder in Git ändern.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Pre-Write-Geheimnis-Gate bewusst umgehen.
+    #[serde(default)]
+    pub allow_secret_suspect: bool,
+    /// Keinen automatischen Git-Commit ausführen.
+    #[serde(default)]
+    pub no_git: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatchReport {
+    pub path: NotePath,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    pub hash_before: String,
+    pub hash_after: String,
+    pub changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diff: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_warning: Option<String>,
+}
+
+/// Auftrag für [`crate::Vault::edit_frontmatter`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FmEdit {
+    pub note: String,
+    #[serde(default)]
+    pub get: Option<String>,
+    #[serde(default)]
+    pub set: Vec<(String, String)>,
+    #[serde(default)]
+    pub unset: Vec<String>,
+    #[serde(default)]
+    pub touch: bool,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub allow_secret_suspect: bool,
+    #[serde(default)]
+    pub no_git: bool,
+}
+
+impl FmEdit {
+    pub fn is_write(&self) -> bool {
+        !self.set.is_empty() || !self.unset.is_empty() || self.touch
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FmReport {
+    pub path: NotePath,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub get_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<crate::frontmatter::FmValue>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub entries: BTreeMap<String, crate::frontmatter::FmValue>,
+    pub changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diff: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_warning: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_overview_requires_top_level_project_overview() {
+        assert!(NotePath::new("Projects/Alpha/00 Overview.md").is_overview());
+        assert!(NotePath::new("Projects/Alpha/00 overview.md").is_overview());
+        assert!(!NotePath::new("Projects/Alpha/Sub/00 Overview.md").is_overview());
+        assert!(!NotePath::new("Projects/Alpha/Sub/Deep/00 Overview.md").is_overview());
+        assert!(!NotePath::new("00 Overview.md").is_overview());
+        assert!(!NotePath::new("Sources/Web/00 Overview.md").is_overview());
+        assert!(!NotePath::new("Projects/Alpha/Other.md").is_overview());
+        assert_eq!(NoteType::classify(None, &NotePath::new("Projects/Alpha/Sub/00 Overview.md")), NoteType::Topic);
+        assert_eq!(NoteType::classify(None, &NotePath::new("Projects/Alpha/00 Overview.md")), NoteType::Overview);
+    }
 }
