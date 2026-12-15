@@ -6,50 +6,110 @@
 <style>
   /* Source of docs/img/hero-dark.png and docs/img/hero-light.png (1280x640, also the social preview),
      rendered by docs/screenshots.ps1. Open with ?light for the light variant.
-     NansiFinds brand: ink and white; the Software colour (Smaragd #10936B) as the ring and for token prices. */
-  :root { --bg: #0B0B0C; --fg: #FFFFFF; --muted: #A9ABB0; --line: #26262A; --card: #121214; --hit: #12251F; --accent: #2BD29A; }
-  .light { --bg: #FFFFFF; --fg: #0B0B0C; --muted: #55565A; --line: #E2E2E4; --card: #F6F6F7; --hit: #E3F2EC; --accent: #0B7556; }
+     NansiFinds brand (Kanzler style): ink #0B0B0C, crisp white, emerald #10936B / #2BD29A accent. */
+  :root {
+    --bg: #0B0B0C;
+    --fg: #FFFFFF;
+    --muted: #989BA2;
+    --line: rgba(255, 255, 255, 0.11);
+    --card: #121316;
+    --hit: #112620;
+    --hit-border: rgba(43, 210, 154, 0.32);
+    --accent: #2BD29A;
+    --pill-bg: #17191D;
+  }
+  .light {
+    --bg: #FFFFFF;
+    --fg: #0B0B0C;
+    --muted: #52565D;
+    --line: rgba(11, 11, 12, 0.12);
+    --card: #F6F7F7;
+    --hit: #E2F4EC;
+    --hit-border: rgba(16, 147, 107, 0.34);
+    --accent: #0A7A58;
+    --pill-bg: #ECEFED;
+  }
   * { box-sizing: border-box; margin: 0; }
   html, body { width: 1280px; height: 640px; overflow: hidden; }
   body {
-    background: var(--bg); color: var(--fg);
+    background: var(--bg);
+    color: var(--fg);
     font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-    display: grid; grid-template-columns: minmax(0, 1fr) 440px; column-gap: 56px;
-    align-items: center; padding: 0 72px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 468px;
+    column-gap: 52px;
+    align-items: center;
+    padding: 0 72px;
   }
-  .left { display: flex; flex-direction: column; gap: 40px; }
+  .left { display: flex; flex-direction: column; gap: 36px; }
   .brand { display: flex; align-items: center; gap: 16px; }
-  .brand img { width: 64px; height: 64px; }
+  .brand img { width: 68px; height: 68px; border-radius: 15px; display: block; }
   .brand b { font: 700 34px "Cascadia Mono", Consolas, monospace; letter-spacing: -0.02em; }
   .brand span { font-size: 20px; color: var(--muted); }
-  h1 { font-size: 70px; line-height: 1.0; letter-spacing: -0.035em; font-weight: 700; }
+  h1 { font-size: 68px; line-height: 1.02; letter-spacing: -0.036em; font-weight: 700; }
   h1 span { color: var(--muted); }
-  .stats { display: flex; gap: 56px; }
-  .stats div { display: flex; flex-direction: column; }
-  .stats b { font-size: 44px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+  .stats { display: flex; gap: 44px; }
+  .stats div { display: flex; flex-direction: column; gap: 2px; }
+  .stats b { font-size: 40px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .stats b.a { color: var(--accent); }
-  .stats span { font-size: 22px; color: var(--muted); }
+  .stats span { font-size: 19px; color: var(--muted); }
   .card {
-    background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 26px 28px;
-    display: flex; flex-direction: column; gap: 16px;
-    font: 20px/1.45 "Cascadia Mono", Consolas, monospace;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 26px 28px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    font: 19px/1.45 "Cascadia Mono", Consolas, monospace;
   }
   .card .p { color: var(--muted); }
-  .row { display: flex; justify-content: space-between; gap: 12px; }
-  .row b.t { color: var(--accent); }
-  .sel { background: var(--hit); margin: 0 -14px; padding: 6px 14px; border-radius: 10px; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .row b.t { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .sel {
+    background: var(--hit);
+    border: 1px solid var(--hit-border);
+    margin: 0 -14px;
+    padding: 7px 14px;
+    border-radius: 10px;
+  }
   .sep { border-top: 1px dashed var(--line); padding-top: 14px; }
   .muted { color: var(--muted); }
+  .caps {
+    margin-top: 4px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font: 600 13px/1 "Cascadia Mono", Consolas, monospace;
+  }
+  .caps span {
+    background: var(--pill-bg);
+    border: 1px solid var(--line);
+    color: var(--muted);
+    padding: 6px 10px;
+    border-radius: 7px;
+  }
+  .caps span.hi {
+    color: var(--accent);
+    border-color: var(--hit-border);
+    background: var(--hit);
+  }
 </style>
 <script>if (location.search.includes("light")) document.documentElement.className = "light";</script>
 </head>
 <body>
   <div class="left">
-    <div class="brand"><img src="../brand/elephant.svg" alt=""><b>wb</b><span>memory for coding agents</span></div>
+    <div class="brand">
+      <img src="../brand/elephant.svg" alt="wb elephant holding one emerald section">
+      <b>wb</b><span>memory for coding agents</span>
+    </div>
     <h1>One section.<br><span>Not the whole file.</span></h1>
     <div class="stats">
       <div><b class="a">46 %</b><span>fewer tokens</span></div>
       <div><b>28 / 28</b><span>answers found</span></div>
+      <div><b>16 tools</b><span>native wb mcp</span></div>
     </div>
   </div>
   <div class="card">
@@ -58,6 +118,12 @@
     <div class="row sel"><span>Backup<b>#Tests</b></span><b class="t">~29t</b></div>
     <div class="sep"><span class="p">$</span> <b>wb read "Backup#Tests"</b></div>
     <div class="row muted"><span>§ Tests</span><b class="t">29 tokens</b></div>
+    <div class="caps">
+      <span class="hi">wb mcp</span>
+      <span>BM25F + RRF</span>
+      <span>Graph</span>
+      <span>Secret Gate</span>
+    </div>
   </div>
 </body>
 </html>
